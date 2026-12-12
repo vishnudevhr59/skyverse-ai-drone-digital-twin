@@ -1,0 +1,6 @@
+{
+  "name": "SKYVERSE AI – Intelligent Drone Digital Twin & Autonomous Control Platform",
+  "description": "Aerospace engineering platform for interactive 3D drone digital twin simulation, simulated AI flight control, environmental modeling, 3D path planning, live sensor telemetry, and mission analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
