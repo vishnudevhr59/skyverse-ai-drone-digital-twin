@@ -1,8 +1,8 @@
 import React from 'react';
 import { CloudRain, Eye, Layers, Wind } from 'lucide-react';
-import { BUILDINGS, LANDING_ZONES, OBSTACLES, TREES } from '../../data/worldEnvironment';
+import { getRangeConfig, TREES } from '../../data/worldEnvironment';
 import { useSimulation } from '../../context/SimulationContext';
-import { TimeOfDay, WeatherCondition } from '../../types/drone';
+import { TestRangeId, TimeOfDay, WeatherCondition } from '../../types/drone';
 import { formatSpeed, formatTemp } from '../../utils/units';
 import { DroneDigitalTwinCanvas } from '../three/DroneDigitalTwinCanvas';
 
@@ -17,10 +17,12 @@ export const EnvironmentTwinModule: React.FC = () => {
     aiSnapshot,
     updateEnvironment,
     applyWeatherPreset,
+    selectTestRange,
     takeoff,
   } = useSimulation();
 
   const u = settings.units;
+  const rangeCfg = getRangeConfig(environment.testRange);
   const windDisp = formatSpeed(environment.windSpeedMs, u);
   const tempDisp = formatTemp(environment.ambientTempC, u);
 
@@ -179,20 +181,42 @@ export const EnvironmentTwinModule: React.FC = () => {
             </div>
           </div>
 
-          {/* 3D World Layer Toggles */}
+          {/* 3D World Layer Toggles & Test Range Preset */}
           <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c1324] space-y-3">
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-cyan-500" />
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Spatial Digital Twin Layers
+                Test Range &amp; Spatial Layers
               </h2>
             </div>
 
+            <div className="grid grid-cols-2 gap-1.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+              {(
+                [
+                  { id: 'CHALLAKERE_ATR', label: 'Challakere ATR' },
+                  { id: 'BENGALURU_URBAN', label: 'Bengaluru Urban' },
+                ] as { id: TestRangeId; label: string }[]
+              ).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => selectTestRange(r.id)}
+                  className={`py-1.5 px-2 text-xs font-mono rounded-md cursor-pointer transition-colors ${
+                    environment.testRange === r.id
+                      ? 'bg-[#38BDF8] text-[#070B14] font-semibold'
+                      : 'bg-slate-100 dark:bg-[#080d1a] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+
             {[
-              { key: 'showBuildings' as const, label: `Campus Buildings (${BUILDINGS.length})` },
+              { key: 'showBuildings' as const, label: `Range Structures (${rangeCfg.buildings.length})` },
               { key: 'showTrees' as const, label: `Vegetation & Tree Groves (${TREES.length})` },
-              { key: 'showObstacles' as const, label: `Aerial Hazards & NFZ (${OBSTACLES.length})` },
-              { key: 'showLandingZones' as const, label: `Landing Zones (${LANDING_ZONES.length})` },
+              { key: 'showObstacles' as const, label: `Aerial Hazards & NFZ (${rangeCfg.obstacles.length})` },
+              { key: 'showLandingZones' as const, label: `Landing Zones (${rangeCfg.landingZones.length})` },
               { key: 'showWindVectors' as const, label: '3D Wind Streamline Vectors' },
             ].map((item) => (
               <label key={item.key} className="flex items-center justify-between text-xs cursor-pointer py-1">
@@ -271,7 +295,7 @@ export const EnvironmentTwinModule: React.FC = () => {
                 {aiSnapshot.weatherSafetyScore} <span className="text-xs text-slate-400">/ 100</span>
               </p>
               <p className="mt-1 text-xs font-mono text-slate-500 dark:text-slate-400">
-                Roads · 7 Buildings · 4 Hazards · 3 LZs
+                {rangeCfg.shortName} · {rangeCfg.buildings.length} Structs · {rangeCfg.obstacles.length} Hazards · {rangeCfg.landingZones.length} LZs
               </p>
             </div>
           </div>

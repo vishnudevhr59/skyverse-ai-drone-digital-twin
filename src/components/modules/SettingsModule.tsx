@@ -192,7 +192,7 @@ export const SettingsModule: React.FC = () => {
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#080d1a] text-slate-900 dark:text-slate-100"
                 >
-                  <option value="RTK-Precision">RTK-Precision (cm-level)</option>
+                  <option value="NavIC-RTK">NavIC / IRNSS RTK (cm-level)</option>
                   <option value="Dual-Band">Dual-Band L1/L5</option>
                   <option value="Standard-GNSS">Standard GNSS</option>
                 </select>

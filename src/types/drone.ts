@@ -7,8 +7,14 @@ export type ModuleId =
   | 'sensors'
   | 'analytics'
   | 'alerts'
+  | 'vv-diagnostics'
   | 'history'
   | 'settings';
+
+export type TestRangeId = 'CHALLAKERE_ATR' | 'BENGALURU_URBAN';
+export type NavicFaultMode = 'NOMINAL' | 'JAMMING' | 'SPOOFING';
+export type SwarmFormation = 'V_WEDGE' | 'ECHELON' | 'DIAMOND';
+export type PathPlannerAlgorithm = 'DIRECT' | 'ASTAR' | 'RRT_STAR';
 
 export type DroneFlightMode =
   | 'STANDBY'
@@ -16,9 +22,17 @@ export type DroneFlightMode =
   | 'HOVER'
   | 'MANUAL'
   | 'AUTONOMOUS'
+  | 'TERRAIN_FOLLOW'
+  | 'FDIR_RECOVERY'
   | 'RTL'
   | 'LANDING'
   | 'EMERGENCY_STOP';
+
+export type TacticalFlightPreset =
+  | 'HOVER'
+  | 'WAYPOINT_SWARM'
+  | 'TERRAIN_FOLLOW'
+  | 'FDIR_RECOVERY';
 
 export type WeatherCondition = 'Clear' | 'Windy' | 'Rain' | 'Fog' | 'Storm';
 export type TimeOfDay = 'Dawn' | 'Noon' | 'Dusk' | 'Night';
@@ -33,11 +47,65 @@ export interface Vec3 {
   z: number;
 }
 
+export interface SixDofState {
+  phiDeg: number; // Roll φ
+  thetaDeg: number; // Pitch θ
+  psiDeg: number; // Yaw ψ
+  pDegS: number; // Roll body rate p
+  qDegS: number; // Pitch body rate q
+  rDegS: number; // Yaw body rate r
+  airspeedMs: number; // Va
+  groundspeedMs: number; // Vg
+  alphaDeg: number; // Angle of attack α
+  betaDeg: number; // Sideslip β
+}
+
+export interface EKFInnovationState {
+  posInnovationM: number; // Position residual norm (NavIC vs INS)
+  velInnovationMs: number; // Velocity residual norm
+  attInnovationDeg: number; // Attitude residual norm
+  nisChiSquare: number; // Normalized Innovation Squared χ²
+  nisThreshold: number; // Chi-square fault gate (9.21)
+  fdirStatus: 'NOMINAL' | 'DETECTED' | 'ISOLATED_RECONFIGURED' | 'TRAJECTORY_REPLANNED';
+  isolatedSubsystem: string;
+  controlAllocationReconfigured: boolean;
+  autonomousReplanCount: number;
+  lastReplanNote: string;
+}
+
+export interface CbfSafetyState {
+  shieldEnabled: boolean;
+  activeOverride: boolean;
+  barrierValueH: number; // h(x) = dist^2 - R_safe^2 (normalized m)
+  gammaGain: number;
+  nominalSpeedMs: number;
+  clampedSpeedMs: number;
+  clampedDeltaMs: number;
+  nominalVec: { vx: number; vz: number };
+  safeVec: { vx: number; vz: number };
+  activeConstraint: string;
+  interventionsCount: number;
+}
+
+export interface SwarmAgentState {
+  id: string;
+  callsign: string;
+  role: 'Wingman-Port' | 'Wingman-Stbd';
+  position: Vec3;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  separationM: number;
+  corridorStatus: 'Clear' | 'Deconflicting';
+  batteryPct: number;
+}
+
 export interface MotorTelemetry {
   id: string;
   label: string;
   rpm: number;
   throttlePct: number;
+  efficiencyPct: number;
   tempC: number;
   currentA: number;
   status: 'Nominal' | 'Elevated' | 'Warning' | 'Fault';
@@ -51,7 +119,8 @@ export interface SensorReadings {
     satellites: number;
     hdop: number;
     signalDbm: number;
-    status: 'Nominal' | 'Degraded' | 'Lost';
+    navSource: 'NavIC/IRNSS + INS' | 'INS Dead-Reckoning';
+    status: 'Nominal' | 'Degraded' | 'Lost' | 'Spoofed';
   };
   imu: {
     pitchDeg: number;
@@ -106,9 +175,12 @@ export interface TelemetrySample {
   timeLabel: string;
   altitudeM: number;
   horizontalSpeedMs: number;
+  airspeedMs: number;
   verticalSpeedMs: number;
+  alphaDeg: number;
   batteryPct: number;
   voltageV: number;
+  currentA: number;
   powerW: number;
   motorAvgRpm: number;
   stabilityScore: number;
@@ -117,6 +189,9 @@ export interface TelemetrySample {
   routeEfficiencyPct: number;
   pitchDeg: number;
   rollDeg: number;
+  pDegS: number;
+  qDegS: number;
+  rDegS: number;
   accelZ: number;
   gyroZ: number;
   baroHpa: number;
@@ -124,6 +199,9 @@ export interface TelemetrySample {
   tempC: number;
   windMs: number;
   signalStrengthPct: number;
+  ekfPosResidualM: number;
+  ekfVelResidualMs: number;
+  ekfNisChiSq: number;
 }
 
 export interface Waypoint {
@@ -137,6 +215,7 @@ export interface Waypoint {
 }
 
 export interface EnvironmentState {
+  testRange: TestRangeId;
   weather: WeatherCondition;
   timeOfDay: TimeOfDay;
   windSpeedMs: number;
@@ -183,9 +262,23 @@ export interface LandingZoneEntity {
   isPrimary: boolean;
 }
 
+export interface TestRangeConfig {
+  id: TestRangeId;
+  name: string;
+  shortName: string;
+  agencyTag: string;
+  originLat: number;
+  originLon: number;
+  elevationMsl: number;
+  buildings: BuildingFootprint[];
+  obstacles: ObstacleEntity[];
+  landingZones: LandingZoneEntity[];
+  defaultWaypoints: Waypoint[];
+}
+
 export interface AIRecommendation {
   id: string;
-  category: 'Battery' | 'Obstacle' | 'Weather' | 'Route' | 'Landing' | 'Autonomous';
+  category: 'Battery' | 'Obstacle' | 'Weather' | 'Route' | 'Landing' | 'Autonomous' | 'FDIR';
   severity: 'info' | 'advisory' | 'warning' | 'critical';
   title: string;
   explanation: string;
@@ -229,10 +322,14 @@ export interface SystemAlert {
 
 export interface FaultInjectionState {
   gpsLoss: boolean;
+  navicFaultMode: NavicFaultMode;
   commDrop: boolean;
   imuDrift: boolean;
   lowBatteryTest: boolean;
   motorImbalance: boolean;
+  rotorLossMotorIndex: number; // 0..3
+  rotorEfficiencyLossPct: number; // 0..60
+  crosswindShearMs: number; // 0..22
 }
 
 export interface MissionRecord {
@@ -266,7 +363,7 @@ export interface UserSettings {
     telemetryRateHz: number;
   };
   sensors: {
-    gpsMode: 'RTK-Precision' | 'Standard-GNSS' | 'Dual-Band';
+    gpsMode: 'NavIC-RTK' | 'Dual-Band' | 'Standard-GNSS';
     kalmanFilter: boolean;
     lidarRangeM: number;
   };
@@ -282,7 +379,7 @@ export interface UserSettings {
     expressApiUrl: string;
     pythonAiUrl: string;
     wsTelemetryUrl: string;
-    transportMode: 'Local Simulation Engine' | 'WebSocket Ready (Standby)';
+    transportMode: 'Local Simulation Engine' | 'STANAG 4586 / MAVLink 2.0 Ready';
   };
 }
 
@@ -294,6 +391,10 @@ export interface DroneState {
   pitchDeg: number;
   rollDeg: number;
   yawDeg: number;
+  sixDof: SixDofState;
+  ekf: EKFInnovationState;
+  cbf: CbfSafetyState;
+  swarmAgents: SwarmAgentState[];
   horizontalSpeedMs: number;
   verticalSpeedMs: number;
   flightDurationSec: number;
@@ -316,4 +417,35 @@ export interface FlightControlInput {
   descend: boolean;
   yawLeft: boolean;
   yawRight: boolean;
+}
+
+export interface GeminiAnalystReport {
+  model: string;
+  generatedAt: string;
+  analysis: {
+    readinessLevel: string;
+    executiveSummary: string;
+    stabilityMarginAssessment: {
+      status: string;
+      phaseMarginEstimateDeg: number;
+      gainMarginEstimateDb: number;
+      analysis: string;
+    };
+    actuatorAndPowerDiagnosis: {
+      status: string;
+      saturationRiskPct: number;
+      analysis: string;
+    };
+    fdirAndKalmanAssessment: {
+      navIntegrity: string;
+      ekfInnovationVerdict: string;
+      replanAdvisory: string;
+    };
+    recommendations: {
+      priority: string;
+      subsystem: string;
+      action: string;
+      rationale: string;
+    }[];
+  };
 }

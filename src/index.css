@@ -28,6 +28,60 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Cinematic Splash Screen Animations (Compositor-Only transform/opacity) */
+@keyframes kenBurnsZoom {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.1) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes radarSweepSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes radarCounterSpin {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurnsZoom 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-radar-sweep {
+  animation: radarSweepSpin 4.2s linear infinite;
+  will-change: transform;
+}
+
+.animate-radar-counter {
+  animation: radarCounterSpin 16s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ken-burns,
+  .animate-radar-sweep,
+  .animate-radar-counter {
+    animation: none !important;
+  }
+}
+
 /* Custom subtle aerospace scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -44,5 +98,5 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(6, 182, 212, 0.55);
+  background: rgba(56, 189, 248, 0.55);
 }

@@ -17,7 +17,7 @@ export const SensorMonitoringModule: React.FC = () => {
   const u = settings.units;
 
   const statusTone = (st: string) => {
-    if (st === 'Lost' || st === 'Critical' || st === 'Fault') return 'text-rose-500';
+    if (st === 'Lost' || st === 'Spoofed' || st === 'Critical' || st === 'Fault') return 'text-rose-500';
     if (st === 'Drifting' || st === 'Degraded' || st === 'Low' || st === 'Elevated' || st === 'Interference') {
       return 'text-amber-500';
     }
@@ -25,30 +25,30 @@ export const SensorMonitoringModule: React.FC = () => {
   };
 
   const statusGlyph = (st: string) => {
-    if (st === 'Lost' || st === 'Critical' || st === 'Fault') return '✖';
+    if (st === 'Lost' || st === 'Spoofed' || st === 'Critical' || st === 'Fault') return '✖';
     if (st === 'Drifting' || st === 'Degraded' || st === 'Low' || st === 'Elevated' || st === 'Interference') return '▲';
     return '●';
   };
 
   const sensorsList = [
     {
-      name: 'GPS / GNSS Receiver',
+      name: 'NavIC / IRNSS + INS',
       status: s.gps.status,
       primary: `${s.gps.satellites} sats`,
       lines: [
-        `Lat ${formatCoord(s.gps.lat, 'N', 'S')}`,
-        `Lon ${formatCoord(s.gps.lon, 'E', 'W')}`,
-        `HDOP ${s.gps.hdop.toFixed(2)} · ${s.gps.signalDbm} dBm`,
+        `Mode: ${s.gps.navSource}`,
+        `Lat ${formatCoord(s.gps.lat, 'N', 'S')} · Lon ${formatCoord(s.gps.lon, 'E', 'W')}`,
+        `HDOP ${s.gps.hdop.toFixed(2)} · EKF χ² ${drone.ekf.nisChiSquare.toFixed(1)}`,
       ],
     },
     {
-      name: 'IMU Attitude Core',
+      name: '6-DOF IMU Attitude Core',
       status: s.imu.status,
-      primary: `${s.imu.yawDeg.toFixed(1)}° HDG`,
+      primary: `${s.imu.yawDeg.toFixed(1)}° ψ`,
       lines: [
-        `Pitch ${s.imu.pitchDeg.toFixed(2)}°`,
-        `Roll ${s.imu.rollDeg.toFixed(2)}°`,
-        `Filter: ${settings.sensors.kalmanFilter ? 'EKF Active' : 'Raw Unfiltered'}`,
+        `Roll φ ${drone.sixDof.phiDeg.toFixed(2)}° · Pitch θ ${drone.sixDof.thetaDeg.toFixed(2)}°`,
+        `Va ${drone.sixDof.airspeedMs.toFixed(1)} m/s · α ${drone.sixDof.alphaDeg.toFixed(1)}°`,
+        `EKF Pos Resid ${drone.ekf.posInnovationM.toFixed(2)} m`,
       ],
     },
     {
@@ -62,13 +62,13 @@ export const SensorMonitoringModule: React.FC = () => {
       ],
     },
     {
-      name: '3-Axis Gyroscope',
+      name: 'Body Rates (p, q, r)',
       status: s.gyroscope.status,
-      primary: `${s.gyroscope.gz.toFixed(2)} °/s`,
+      primary: `${drone.sixDof.pDegS.toFixed(1)} °/s`,
       lines: [
-        `Gx ${s.gyroscope.gx.toFixed(2)} °/s`,
-        `Gy ${s.gyroscope.gy.toFixed(2)} °/s`,
-        `Gz ${s.gyroscope.gz.toFixed(2)} °/s`,
+        `Roll Rate p: ${drone.sixDof.pDegS.toFixed(2)} °/s`,
+        `Pitch Rate q: ${drone.sixDof.qDegS.toFixed(2)} °/s`,
+        `Yaw Rate r: ${drone.sixDof.rDegS.toFixed(2)} °/s`,
       ],
     },
     {

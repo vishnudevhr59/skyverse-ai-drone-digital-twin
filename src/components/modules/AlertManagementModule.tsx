@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { CheckCheck, ShieldAlert, Trash2, Zap } from 'lucide-react';
 import { useSimulation } from '../../context/SimulationContext';
-import { AlertCategory, FaultInjectionState } from '../../types/drone';
+import { AlertCategory } from '../../types/drone';
+import { FDIRControlPanel } from '../fdir/FDIRControlPanel';
 
 const CATEGORIES: ('All' | AlertCategory)[] = [
   'All',
@@ -12,6 +13,8 @@ const CATEGORIES: ('All' | AlertCategory)[] = [
   'Sensor Abnormality',
   'Comm Interruption',
 ];
+
+type ToggleableFaultKey = 'gpsLoss' | 'commDrop' | 'imuDrift' | 'lowBatteryTest' | 'motorImbalance';
 
 export const AlertManagementModule: React.FC = () => {
   const {
@@ -38,12 +41,12 @@ export const AlertManagementModule: React.FC = () => {
   const activeCount = alerts.filter((a) => a.active).length;
   const unackCount = alerts.filter((a) => !a.acknowledged).length;
 
-  const faultControls: { key: keyof FaultInjectionState; label: string; desc: string }[] = [
+  const faultControls: { key: ToggleableFaultKey; label: string; desc: string }[] = [
     { key: 'lowBatteryTest', label: 'Low Battery Drop (15.8%)', desc: 'Triggers critical battery & RTL advisory' },
-    { key: 'gpsLoss', label: 'GPS Signal Loss', desc: 'Drops GNSS satellites to 3 & HDOP 4.8' },
-    { key: 'commDrop', label: 'RF Comm Interruption', desc: 'Degrades telemetry signal link below 30%' },
+    { key: 'gpsLoss', label: 'NavIC / GNSS Signal Loss', desc: 'Drops GNSS satellites to 3 & HDOP 5.2' },
+    { key: 'commDrop', label: 'STANAG RF Link Drop', desc: 'Degrades telemetry signal link below 30%' },
     { key: 'imuDrift', label: 'IMU Sensor Abnormality', desc: 'Injects gyroscope bias & attitude drift' },
-    { key: 'motorImbalance', label: 'Motor M2 Thermal / Thrust Fault', desc: 'Simulates ESC throttle deficit on M2' },
+    { key: 'motorImbalance', label: 'Motor M2 Thrust Fault', desc: 'Simulates 25% ESC throttle deficit on M2' },
   ];
 
   return (
@@ -51,10 +54,10 @@ export const AlertManagementModule: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div>
           <p className="text-xs font-mono text-cyan-600 dark:text-cyan-400">
-            Safety Watchdog · {activeCount} Active · {unackCount} Unacknowledged
+            FDIR Safety Watchdog · {activeCount} Active · {unackCount} Unacknowledged
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
-            Alert Management
+            FDIR &amp; Alert Management
           </h1>
         </div>
 
@@ -78,13 +81,16 @@ export const AlertManagementModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Interactive Fault Injection Test Bench */}
+      {/* Full Interactive FDIR & EKF Residual Panel */}
+      <FDIRControlPanel />
+
+      {/* Quick Discrete Watchdog Fault Triggers */}
       <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c1324] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-amber-500" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Simulated Fault &amp; Hazard Injection Test Bench
+              Discrete Avionics Fault Toggles
             </h2>
           </div>
           <div className="flex items-center gap-2">
