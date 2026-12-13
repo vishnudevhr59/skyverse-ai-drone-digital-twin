@@ -14,8 +14,8 @@ export const TEST_RANGES: Record<TestRangeId, TestRangeConfig> = {
     name: 'Challakere ATR / Chitradurga Test Range',
     shortName: 'Challakere ATR',
     agencyTag: 'DRDO ADE Aeronautical Test Range · Karnataka',
-    originLat: 14.3168,
-    originLon: 76.652,
+    originLat: 14.31,
+    originLon: 76.65,
     elevationMsl: 610,
     buildings: [
       {
@@ -128,9 +128,9 @@ export const TEST_RANGES: Record<TestRangeId, TestRangeConfig> = {
     id: 'BENGALURU_URBAN',
     name: 'Bengaluru Urban Airspace',
     shortName: 'Bengaluru Urban',
-    agencyTag: 'DRDO CAIR / ADE Urban Corridor · CV Raman Nagar',
-    originLat: 12.9716,
-    originLon: 77.5946,
+    agencyTag: 'DRDO CAIR / ADE · HAL Bengaluru Airspace',
+    originLat: 12.95,
+    originLon: 77.66,
     elevationMsl: 920,
     buildings: [
       {

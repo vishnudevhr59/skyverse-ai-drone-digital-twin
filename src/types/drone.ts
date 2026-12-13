@@ -39,7 +39,8 @@ export type TimeOfDay = 'Dawn' | 'Noon' | 'Dusk' | 'Night';
 export type CameraPreset = 'orbit' | 'chase' | 'top' | 'fpv';
 export type UnitSystem = 'metric' | 'imperial';
 export type ThemeMode = 'dark' | 'light';
-export type AirframePreset = 'Quad-X4' | 'Hex-H6' | 'Cargo-Heavy';
+export type AirframePreset = 'Quad-X4' | 'Fixed-Wing VTOL' | 'Hex-H6' | 'Cargo-Heavy';
+export type IndianMissionPreset = 'QUAD_X_ISR' | 'MALE_HALE_RPAS' | 'MUM_T_SWARM';
 
 export interface Vec3 {
   x: number;
@@ -104,8 +105,10 @@ export interface MotorTelemetry {
   id: string;
   label: string;
   rpm: number;
+  pwmUs: number;
   throttlePct: number;
   efficiencyPct: number;
+  allocatorBoostPct: number;
   tempC: number;
   currentA: number;
   status: 'Nominal' | 'Elevated' | 'Warning' | 'Fault';
@@ -119,7 +122,7 @@ export interface SensorReadings {
     satellites: number;
     hdop: number;
     signalDbm: number;
-    navSource: 'NavIC/IRNSS + INS' | 'INS Dead-Reckoning';
+    navSource: 'NavIC NVS-03 + INS' | 'NavIC/IRNSS + INS' | 'CAIR VIO SLAM + INS' | 'INS Dead-Reckoning';
     status: 'Nominal' | 'Degraded' | 'Lost' | 'Spoofed';
   };
   imu: {
@@ -228,6 +231,8 @@ export interface EnvironmentState {
   showObstacles: boolean;
   showLandingZones: boolean;
   showWindVectors: boolean;
+  showWindStreamlines?: boolean;
+  showDgcaAirspace?: boolean;
 }
 
 export interface BuildingFootprint {
@@ -328,8 +333,10 @@ export interface FaultInjectionState {
   lowBatteryTest: boolean;
   motorImbalance: boolean;
   rotorLossMotorIndex: number; // 0..3
-  rotorEfficiencyLossPct: number; // 0..60
-  crosswindShearMs: number; // 0..22
+  rotorEfficiencyLossPct: number; // 0..80
+  rotorHealthPct: [number, number, number, number]; // Independent M1..M4 health (20..100%)
+  crosswindShearMs: number; // 0..25
+  payloadMassShiftKg: number; // -2.0..+2.0 kg longitudinal/lateral CG mass shift
 }
 
 export interface MissionRecord {
@@ -403,6 +410,20 @@ export interface DroneState {
   missionProgressPct: number;
   activeWaypointIndex: number;
   signalStrengthPct: number;
+  targetAltitudeM: number;
+  allocatorConditionNumber: number;
+  bemt: {
+    advanceRatioJ: number;
+    thrustCoeffCt: number;
+    powerCoeffCp: number;
+    propellerEfficiencyPct: number;
+  };
+  vioSlam: {
+    active: boolean;
+    trackedFeatures: number;
+    driftRatePct: number;
+    confidencePct: number;
+  };
   motors: MotorTelemetry[];
   sensors: SensorReadings;
   trail: Vec3[];

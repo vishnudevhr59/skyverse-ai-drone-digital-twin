@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getRangeConfig, TREES } from '../../data/worldEnvironment';
+import { DGCA_AIRSPACE_ZONES } from '../../data/indianAerospaceData';
 import { useSimulation } from '../../context/SimulationContext';
 import { CameraPreset, EnvironmentState, TestRangeId, TimeOfDay, Waypoint } from '../../types/drone';
 import { buildProceduralDroneModel, DroneRigHandles } from './buildDroneModel';
@@ -106,7 +107,17 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
   heightClass = 'h-full',
   compact = false,
 }) => {
-  const { droneRef, environmentRef, plannedWaypointsRef, swarmEnabledRef, showCorridorsRef } = useSimulation();
+  const {
+    droneRef,
+    environmentRef,
+    plannedWaypointsRef,
+    swarmEnabledRef,
+    showCorridorsRef,
+    windStreamlinesEnabledRef,
+    dgcaAirspaceEnabledRef,
+    airframeModeRef,
+    wireframeTerrainRef,
+  } = useSimulation();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
   const userOrbitingRef = useRef<boolean>(false);
@@ -222,10 +233,10 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
-    // Ground Plane
+    // Ground Plane (segmented so Wireframe Mode renders a sharp LIDAR mesh)
     const groundTex = createGroundGridTexture(maxAniso);
     const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.88, metalness: 0.08 });
-    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), groundMat);
+    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(520, 520, 56, 56), groundMat);
     groundMesh.rotation.x = -Math.PI / 2;
     groundMesh.receiveShadow = true;
     scene.add(groundMesh);
@@ -265,7 +276,8 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
     const landingZonesGroup = new THREE.Group();
     const buildingsGroup = new THREE.Group();
     const obstaclesGroup = new THREE.Group();
-    scene.add(landingZonesGroup, buildingsGroup, obstaclesGroup);
+    const dgcaAirspaceGroup = new THREE.Group();
+    scene.add(landingZonesGroup, buildingsGroup, obstaclesGroup, dgcaAirspaceGroup);
 
     const dynamicTextures: THREE.Texture[] = [];
 
@@ -273,6 +285,7 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       clearGroupChildren(landingZonesGroup);
       clearGroupChildren(buildingsGroup);
       clearGroupChildren(obstaclesGroup);
+      clearGroupChildren(dgcaAirspaceGroup);
       dynamicTextures.forEach((t) => t.dispose());
       dynamicTextures.length = 0;
 
@@ -382,6 +395,105 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
         }
         obstaclesGroup.add(grp);
       });
+
+      // DGCA Digital Sky & Challakere ATR Airspace Layer (Red / Yellow / Green Zones)
+      const dgcaZones = DGCA_AIRSPACE_ZONES[rangeId] ?? [];
+      dgcaZones.forEach((zone) => {
+        const zGrp = new THREE.Group();
+        zGrp.position.set(zone.x, 0, zone.z);
+
+        const zoneHex =
+          zone.zoneClass === 'RED' ? 0xef4444 : zone.zoneClass === 'YELLOW' ? 0xf59e0b : 0x10b981;
+
+        if (zone.shape === 'corridor' && zone.width && zone.length) {
+          zGrp.rotation.y = ((zone.rotationDeg ?? 0) * Math.PI) / 180;
+          const h = Math.min(zone.ceilingM, 42);
+          const boxGeo = new THREE.BoxGeometry(zone.width, h, zone.length);
+          const boxMesh = new THREE.Mesh(
+            boxGeo,
+            new THREE.MeshBasicMaterial({
+              color: zoneHex,
+              transparent: true,
+              opacity: 0.08,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            })
+          );
+          boxMesh.position.y = h / 2;
+          const edgeLines = new THREE.LineSegments(
+            new THREE.EdgesGeometry(boxGeo),
+            new THREE.LineBasicMaterial({ color: zoneHex, transparent: true, opacity: 0.55 })
+          );
+          edgeLines.position.y = h / 2;
+          zGrp.add(boxMesh, edgeLines);
+        } else {
+          const isGreen = zone.zoneClass === 'GREEN';
+          const h = isGreen ? 36 : Math.min(zone.ceilingM, 52);
+          if (!isGreen) {
+            const wallCyl = new THREE.Mesh(
+              new THREE.CylinderGeometry(zone.radius, zone.radius, h, 40, 1, true),
+              new THREE.MeshBasicMaterial({
+                color: zoneHex,
+                transparent: true,
+                opacity: zone.zoneClass === 'RED' ? 0.14 : 0.09,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              })
+            );
+            wallCyl.position.y = h / 2;
+            zGrp.add(wallCyl);
+          }
+
+          // Ground perimeter ring
+          const groundRing = new THREE.Mesh(
+            new THREE.RingGeometry(zone.radius - 0.55, zone.radius, 48),
+            new THREE.MeshBasicMaterial({
+              color: zoneHex,
+              transparent: true,
+              opacity: isGreen ? 0.45 : 0.85,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            })
+          );
+          groundRing.rotation.x = -Math.PI / 2;
+          groundRing.position.y = isGreen ? 0.05 : 0.08;
+          zGrp.add(groundRing);
+
+          // Upper ceiling ring
+          const topRing = new THREE.Mesh(
+            new THREE.RingGeometry(zone.radius - 0.35, zone.radius, 48),
+            new THREE.MeshBasicMaterial({
+              color: zoneHex,
+              transparent: true,
+              opacity: isGreen ? 0.22 : 0.65,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            })
+          );
+          topRing.rotation.x = -Math.PI / 2;
+          topRing.position.y = h;
+          zGrp.add(topRing);
+
+          // Vertical boundary stanchions for Red Zone clarity
+          if (zone.zoneClass === 'RED') {
+            const ribPts: THREE.Vector3[] = [];
+            for (let k = 0; k < 8; k++) {
+              const ang = (k / 8) * Math.PI * 2;
+              const rx = Math.cos(ang) * zone.radius;
+              const rz = Math.sin(ang) * zone.radius;
+              ribPts.push(new THREE.Vector3(rx, 0.1, rz), new THREE.Vector3(rx, h, rz));
+            }
+            const ribGeo = new THREE.BufferGeometry().setFromPoints(ribPts);
+            zGrp.add(
+              new THREE.LineSegments(
+                ribGeo,
+                new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.45 })
+              )
+            );
+          }
+        }
+        dgcaAirspaceGroup.add(zGrp);
+      });
     };
 
     let activeRangeId: TestRangeId | '' = '';
@@ -459,6 +571,54 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       windGroup.add(arrow);
     }
     scene.add(windGroup);
+
+    // 3D Wind-Field & Urban Building Wake Particle Streamlines (Zero-GC LineSegments)
+    const windStreakCount = 220;
+    const windStreakState = new Float32Array(windStreakCount * 4); // x, y, z, phase
+    const windStreakPos = new Float32Array(windStreakCount * 2 * 3);
+    const windStreakCol = new Float32Array(windStreakCount * 2 * 3);
+    for (let i = 0; i < windStreakCount; i++) {
+      windStreakState[i * 4] = (Math.random() - 0.5) * 140;
+      windStreakState[i * 4 + 1] = 2.5 + Math.random() * 44;
+      windStreakState[i * 4 + 2] = (Math.random() - 0.5) * 140;
+      windStreakState[i * 4 + 3] = Math.random() * Math.PI * 2;
+    }
+    const windStreamGeo = new THREE.BufferGeometry();
+    windStreamGeo.setAttribute('position', new THREE.BufferAttribute(windStreakPos, 3));
+    windStreamGeo.setAttribute('color', new THREE.BufferAttribute(windStreakCol, 3));
+    const windStreamMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const windStreamLines = new THREE.LineSegments(windStreamGeo, windStreamMat);
+    windStreamLines.frustumCulled = false;
+    scene.add(windStreamLines);
+
+    // 3D Rotor Downwash & Helical Wake Turbulence Vortex Streamlines
+    const wakeStreakCount = 96;
+    const wakeStreakState = new Float32Array(wakeStreakCount * 4); // rotorIdx, age (0..1), angle, radiusJitter
+    const wakeStreakPos = new Float32Array(wakeStreakCount * 2 * 3);
+    const wakeStreakCol = new Float32Array(wakeStreakCount * 2 * 3);
+    for (let i = 0; i < wakeStreakCount; i++) {
+      wakeStreakState[i * 4] = i % 4;
+      wakeStreakState[i * 4 + 1] = Math.random();
+      wakeStreakState[i * 4 + 2] = (i / wakeStreakCount) * Math.PI * 2 * 4;
+      wakeStreakState[i * 4 + 3] = 0.55 + Math.random() * 0.55;
+    }
+    const wakeStreamGeo = new THREE.BufferGeometry();
+    wakeStreamGeo.setAttribute('position', new THREE.BufferAttribute(wakeStreakPos, 3));
+    wakeStreamGeo.setAttribute('color', new THREE.BufferAttribute(wakeStreakCol, 3));
+    const wakeStreamMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const wakeStreamLines = new THREE.LineSegments(wakeStreamGeo, wakeStreamMat);
+    wakeStreamLines.frustumCulled = false;
+    scene.add(wakeStreamLines);
 
     // Lead UAV Model + Safety Avoidance Corridor Ring
     const droneRig = buildProceduralDroneModel(isSoftwareGl);
@@ -626,6 +786,26 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       const wps = plannedWaypointsRef.current;
       const swarmOn = swarmEnabledRef.current;
       const corridorsOn = showCorridorsRef.current;
+      const streamlinesOn = windStreamlinesEnabledRef.current;
+      const dgcaOn = dgcaAirspaceEnabledRef.current;
+      const isVtol = airframeModeRef.current === 'FIXED_WING_VTOL';
+      const isWireframe = wireframeTerrainRef.current;
+
+      // Toggle Wireframe vs Shaded Terrain & Buildings
+      if (groundMat.wireframe !== isWireframe) {
+        groundMat.wireframe = isWireframe;
+        groundMat.emissive.setHex(isWireframe ? 0x0c4a6e : 0x000000);
+        groundMat.emissiveIntensity = isWireframe ? 0.65 : 0;
+        bldgMat.wireframe = isWireframe;
+        roofMat.wireframe = isWireframe;
+      }
+
+      // Toggle Quad-X vs Fixed-Wing VTOL 3D Airframe
+      droneRig.vtolWingGroup.visible = isVtol;
+      if (isVtol && dState.armed) {
+        const pusherSpeed = 14 + dState.sixDof.airspeedMs * 2.2;
+        droneRig.pusherProp.rotation.z += pusherSpeed * dt;
+      }
 
       // Rebuild Range Geometry if Test Range Preset switched
       if (env.testRange !== activeRangeId) {
@@ -681,17 +861,27 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       }
 
       droneRig.rotors.forEach((rotor, idx) => {
-        const rpm = dState.motors[idx]?.rpm ?? 0;
+        const motor = dState.motors[idx];
+        const rpm = motor?.rpm ?? 0;
+        const pwmNorm = motor ? Math.max(0, (motor.pwmUs - 1000) / 1000) : 0;
         const spinDir = idx === 0 || idx === 3 ? 1 : -1;
-        rotor.rotation.y += spinDir * ((rpm / 60) * Math.PI * 2 * 0.085) * dt;
+        rotor.rotation.y += spinDir * (((rpm / 60) * 0.085 + pwmNorm * 8.5) * Math.PI) * dt;
         const discMat = droneRig.blurDiscs[idx].material as THREE.MeshBasicMaterial;
-        discMat.opacity = rpm > 800 ? Math.min(0.28, (rpm / 8500) * 0.28) : 0;
+        discMat.opacity = rpm > 600 ? Math.min(0.32, (rpm / 8500) * 0.3) : 0;
+        if (motor && motor.efficiencyPct < 75) {
+          discMat.color.setHex(0xef4444);
+        } else if (motor && motor.allocatorBoostPct > 4) {
+          discMat.color.setHex(0xf59e0b);
+        } else {
+          discMat.color.setHex(0x38bdf8);
+        }
       });
 
       // Multi-UAV Swarm Wingmen Update
       wingmanRigs.forEach((rig, idx) => {
         const agent = dState.swarmAgents[idx];
         rig.root.visible = swarmOn && Boolean(agent);
+        rig.vtolWingGroup.visible = isVtol;
         wingmanLinkLines[idx].visible = swarmOn && corridorsOn && Boolean(agent);
         if (!swarmOn || !agent) return;
 
@@ -709,6 +899,9 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
         );
 
         const wingRpm = dState.armed ? 5400 : 0;
+        if (isVtol && dState.armed) {
+          rig.pusherProp.rotation.z += 22 * dt;
+        }
         rig.rotors.forEach((rotor, rIdx) => {
           const spinDir = rIdx === 0 || rIdx === 3 ? 1 : -1;
           rotor.rotation.y += spinDir * ((wingRpm / 60) * Math.PI * 2 * 0.085) * dt;
@@ -735,7 +928,10 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       treesGroup.visible = env.showTrees;
       obstaclesGroup.visible = env.showObstacles;
       landingZonesGroup.visible = env.showLandingZones;
+      dgcaAirspaceGroup.visible = dgcaOn;
       windGroup.visible = env.showWindVectors && env.windSpeedMs > 0.5;
+      windStreamLines.visible = streamlinesOn;
+      wakeStreamLines.visible = streamlinesOn && dState.armed && dState.position.y > 0.35;
 
       const envSig = `${env.timeOfDay}-${env.weather}-${env.fogDensity.toFixed(2)}`;
       if (envSig !== lastEnvSignature) {
@@ -762,6 +958,160 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
             arrow.position.set(((idx % 3) - 1) * 20, 18 + Math.floor(idx / 3) * 10, (Math.floor(idx / 3) - 0.5) * 20);
           }
         });
+      }
+
+      // Animate 3D Wind-Field Streamlines with Urban Building Potential-Flow Deflection
+      if (windStreamLines.visible) {
+        const rangeBuildings = getRangeConfig(env.testRange).buildings;
+        const windRad = ((env.windDirectionDeg + 180) * Math.PI) / 180;
+        const effectiveWind = Math.max(3.0, env.windSpeedMs);
+        const dirX = Math.sin(windRad);
+        const dirZ = -Math.cos(windRad);
+        const streakLen = Math.min(7.5, 2.2 + effectiveWind * 0.25);
+        const posAttr = windStreamGeo.getAttribute('position') as THREE.BufferAttribute;
+        const colAttr = windStreamGeo.getAttribute('color') as THREE.BufferAttribute;
+        const pArr = posAttr.array as Float32Array;
+        const cArr = colAttr.array as Float32Array;
+
+        for (let i = 0; i < windStreakCount; i++) {
+          const base = i * 4;
+          let sx = windStreakState[base];
+          let sy = windStreakState[base + 1];
+          let sz = windStreakState[base + 2];
+          const phase = windStreakState[base + 3];
+
+          let vx = dirX * effectiveWind * 1.15;
+          let vy = Math.sin(now * 0.0018 + phase) * 0.45;
+          let vz = dirZ * effectiveWind * 1.15;
+          let turb = Math.min(1, Math.max(0, (effectiveWind - 8) / 12));
+
+          // Deflect streamlines smoothly around urban buildings & roof wakes
+          for (let bIdx = 0; bIdx < rangeBuildings.length; bIdx++) {
+            const b = rangeBuildings[bIdx];
+            const dx = sx - b.x;
+            const dz = sz - b.z;
+            const bRad = Math.max(b.width, b.depth) * 0.65 + 4.5;
+            const distSq = dx * dx + dz * dz;
+            if (distSq < bRad * bRad && sy < b.height + 7) {
+              const dist = Math.sqrt(distSq) || 0.5;
+              const push = (1 - dist / bRad) * effectiveWind * 1.4;
+              vx += (dx / dist) * push;
+              vz += (dz / dist) * push;
+              vy += push * 0.52;
+              turb = Math.min(1, turb + (1 - dist / bRad) * 0.85);
+            }
+          }
+
+          sx += vx * dt;
+          sy = Math.max(1.8, Math.min(48, sy + vy * dt));
+          sz += vz * dt;
+
+          if (Math.abs(sx) > 74 || Math.abs(sz) > 74) {
+            sx = (Math.random() - 0.5) * 136 - dirX * 18;
+            sy = 2.5 + Math.random() * 42;
+            sz = (Math.random() - 0.5) * 136 - dirZ * 18;
+          }
+
+          windStreakState[base] = sx;
+          windStreakState[base + 1] = sy;
+          windStreakState[base + 2] = sz;
+
+          const vNorm = Math.hypot(vx, vy, vz) || 1;
+          const tailX = sx - (vx / vNorm) * streakLen;
+          const tailY = sy - (vy / vNorm) * streakLen;
+          const tailZ = sz - (vz / vNorm) * streakLen;
+
+          const idx6 = i * 6;
+          pArr[idx6] = tailX;
+          pArr[idx6 + 1] = tailY;
+          pArr[idx6 + 2] = tailZ;
+          pArr[idx6 + 3] = sx;
+          pArr[idx6 + 4] = sy;
+          pArr[idx6 + 5] = sz;
+
+          // Laminar cyan (#38BDF8) -> turbulent amber (#F59E0B)
+          const rHead = 0.22 + turb * 0.74;
+          const gHead = 0.74 - turb * 0.12;
+          const bHead = 0.97 - turb * 0.9;
+          cArr[idx6] = rHead * 0.25;
+          cArr[idx6 + 1] = gHead * 0.25;
+          cArr[idx6 + 2] = bHead * 0.3;
+          cArr[idx6 + 3] = rHead;
+          cArr[idx6 + 4] = gHead;
+          cArr[idx6 + 5] = bHead;
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+      }
+
+      // Animate Helical Rotor Downwash Wake Turbulence Beneath Armed UAV
+      if (wakeStreamLines.visible) {
+        const dp = droneRig.root.position;
+        const posAttr = wakeStreamGeo.getAttribute('position') as THREE.BufferAttribute;
+        const colAttr = wakeStreamGeo.getAttribute('color') as THREE.BufferAttribute;
+        const pArr = posAttr.array as Float32Array;
+        const cArr = colAttr.array as Float32Array;
+        const yawRad = -(dState.yawDeg * Math.PI) / 180;
+        const cosY = Math.cos(yawRad);
+        const sinY = Math.sin(yawRad);
+        const rotorOffs = [
+          [-0.95, -0.95],
+          [0.95, -0.95],
+          [-0.95, 0.95],
+          [0.95, 0.95],
+        ];
+        const maxDrop = Math.min(11.5, Math.max(2.2, dp.y - 0.15));
+
+        for (let i = 0; i < wakeStreakCount; i++) {
+          const base = i * 4;
+          const rIdx = Math.round(wakeStreakState[base]) % 4;
+          let age = wakeStreakState[base + 1] + dt * 1.15;
+          if (age > 1) age -= 1;
+          wakeStreakState[base + 1] = age;
+
+          const baseAngle = wakeStreakState[base + 2];
+          const radJit = wakeStreakState[base + 3];
+          const spinDir = rIdx === 0 || rIdx === 3 ? 1 : -1;
+          const swirlAngle = baseAngle + age * Math.PI * 3.2 * spinDir;
+          const prevAge = Math.max(0, age - 0.085);
+          const prevAngle = baseAngle + prevAge * Math.PI * 3.2 * spinDir;
+
+          // Rotor center in world coordinates
+          const lx = rotorOffs[rIdx][0];
+          const lz = rotorOffs[rIdx][1];
+          const rx = dp.x + lx * cosY - lz * sinY;
+          const rz = dp.z + lx * sinY + lz * cosY;
+
+          // Helical expansion + ground-effect radial flare near ground
+          const rCurr = 0.25 + age * (1.25 + (dp.y < 6 ? 1.4 : 0.35)) * radJit;
+          const rPrev = 0.25 + prevAge * (1.25 + (dp.y < 6 ? 1.4 : 0.35)) * radJit;
+
+          const x1 = rx + Math.cos(prevAngle) * rPrev;
+          const y1 = Math.max(0.18, dp.y - prevAge * maxDrop);
+          const z1 = rz + Math.sin(prevAngle) * rPrev;
+
+          const x2 = rx + Math.cos(swirlAngle) * rCurr;
+          const y2 = Math.max(0.16, dp.y - age * maxDrop);
+          const z2 = rz + Math.sin(swirlAngle) * rCurr;
+
+          const idx6 = i * 6;
+          pArr[idx6] = x1;
+          pArr[idx6 + 1] = y1;
+          pArr[idx6 + 2] = z1;
+          pArr[idx6 + 3] = x2;
+          pArr[idx6 + 4] = y2;
+          pArr[idx6 + 5] = z2;
+
+          const fade = 1 - age * 0.72;
+          cArr[idx6] = 0.22 * fade;
+          cArr[idx6 + 1] = 0.85 * fade;
+          cArr[idx6 + 2] = 0.98 * fade;
+          cArr[idx6 + 3] = 0.96 * fade;
+          cArr[idx6 + 4] = 0.62 * fade;
+          cArr[idx6 + 5] = 0.12 * fade;
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
       }
 
       rainMat.opacity = env.rainIntensity * 0.58;
@@ -862,10 +1212,24 @@ export const DroneDigitalTwinCanvas: React.FC<DroneDigitalTwinCanvasProps> = ({
       facadeTex.dispose();
       rainGeo.dispose();
       rainMat.dispose();
+      windStreamGeo.dispose();
+      windStreamMat.dispose();
+      wakeStreamGeo.dispose();
+      wakeStreamMat.dispose();
+      clearGroupChildren(dgcaAirspaceGroup);
       trailGeo.dispose();
       renderer.dispose();
     };
-  }, [compact, droneRef, environmentRef, plannedWaypointsRef, showCorridorsRef, swarmEnabledRef]);
+  }, [
+    compact,
+    dgcaAirspaceEnabledRef,
+    droneRef,
+    environmentRef,
+    plannedWaypointsRef,
+    showCorridorsRef,
+    swarmEnabledRef,
+    windStreamlinesEnabledRef,
+  ]);
 
   return (
     <div className={`relative w-full ${heightClass} overflow-hidden bg-[#05080f]`}>

@@ -1,4 +1,5 @@
 import { getRangeConfig, WORLD_RADIUS_M, worldToGps } from '../data/worldEnvironment';
+import { DGCA_AIRSPACE_ZONES } from '../data/indianAerospaceData';
 import {
   DroneState,
   EnvironmentState,
@@ -99,11 +100,25 @@ export function createInitialDroneState(rangeId: EnvironmentState['testRange'] =
     missionProgressPct: 0,
     activeWaypointIndex: 0,
     signalStrengthPct: 98,
+    targetAltitudeM: 16,
+    allocatorConditionNumber: 1.0,
+    bemt: {
+      advanceRatioJ: 0.0,
+      thrustCoeffCt: 0.104,
+      powerCoeffCp: 0.048,
+      propellerEfficiencyPct: 0.0,
+    },
+    vioSlam: {
+      active: false,
+      trackedFeatures: 148,
+      driftRatePct: 0.08,
+      confidencePct: 98.4,
+    },
     motors: [
-      { id: 'M1', label: 'M1 Front-Left', rpm: 0, throttlePct: 0, efficiencyPct: 100, tempC: 28, currentA: 0.2, status: 'Nominal' },
-      { id: 'M2', label: 'M2 Front-Right', rpm: 0, throttlePct: 0, efficiencyPct: 100, tempC: 28, currentA: 0.2, status: 'Nominal' },
-      { id: 'M3', label: 'M3 Rear-Left', rpm: 0, throttlePct: 0, efficiencyPct: 100, tempC: 27, currentA: 0.2, status: 'Nominal' },
-      { id: 'M4', label: 'M4 Rear-Right', rpm: 0, throttlePct: 0, efficiencyPct: 100, tempC: 27, currentA: 0.2, status: 'Nominal' },
+      { id: 'M1', label: 'M1 Front-Left', rpm: 0, pwmUs: 1000, throttlePct: 0, efficiencyPct: 100, allocatorBoostPct: 0, tempC: 28, currentA: 0.2, status: 'Nominal' },
+      { id: 'M2', label: 'M2 Front-Right', rpm: 0, pwmUs: 1000, throttlePct: 0, efficiencyPct: 100, allocatorBoostPct: 0, tempC: 28, currentA: 0.2, status: 'Nominal' },
+      { id: 'M3', label: 'M3 Rear-Left', rpm: 0, pwmUs: 1000, throttlePct: 0, efficiencyPct: 100, allocatorBoostPct: 0, tempC: 27, currentA: 0.2, status: 'Nominal' },
+      { id: 'M4', label: 'M4 Rear-Right', rpm: 0, pwmUs: 1000, throttlePct: 0, efficiencyPct: 100, allocatorBoostPct: 0, tempC: 27, currentA: 0.2, status: 'Nominal' },
     ],
     sensors: {
       gps: {
@@ -113,7 +128,7 @@ export function createInitialDroneState(rangeId: EnvironmentState['testRange'] =
         satellites: 19,
         hdop: 0.62,
         signalDbm: -61,
-        navSource: 'NavIC/IRNSS + INS',
+        navSource: 'NavIC NVS-03 + INS',
         status: 'Nominal',
       },
       imu: { pitchDeg: 0, rollDeg: 0, yawDeg: 0, status: 'Nominal' },
@@ -196,7 +211,9 @@ export function stepDronePhysics(
   swarmEnabled: boolean,
   swarmFormation: SwarmFormation,
   rtlTargetOverride?: { x: number; z: number } | null,
-  cbfShieldEnabled = true
+  cbfShieldEnabled = true,
+  dgcaAirspaceEnabled = true,
+  targetAltitudeM = 16
 ): PhysicsStepResult {
   const dt = Math.min(0.1, Math.max(0.005, dtRaw)) * settings.simulation.timeScale;
   const maxSpeed = settings.drone.maxHorizontalSpeedMs;
@@ -252,13 +269,18 @@ export function stepDronePhysics(
     y = 0;
   } else if (mode === 'TAKING_OFF') {
     armed = true;
-    const takeoffAlt = 16;
-    if (y < takeoffAlt - 0.3) {
-      targetVy = Math.min(4.2, (takeoffAlt - y) * 0.9 + 1.1);
+    const takeoffAlt = Math.max(4, Math.min(maxAlt, targetAltitudeM));
+    if (Math.abs(y - takeoffAlt) > 0.35) {
+      targetVy = Math.max(-3.8, Math.min(4.8, (takeoffAlt - y) * 0.95));
     } else {
       mode = 'HOVER';
       targetVy = 0;
     }
+  } else if (mode === 'HOVER') {
+    armed = true;
+    const desiredAlt = Math.max(1.5, Math.min(maxAlt, targetAltitudeM));
+    const altErr = desiredAlt - y;
+    targetVy = Math.abs(altErr) > 0.12 ? Math.max(-4.5, Math.min(5.2, altErr * 1.15)) : 0;
   } else if (mode === 'LANDING') {
     armed = true;
     if (y > 0.25) {
@@ -464,7 +486,37 @@ export function stepDronePhysics(
       }
     }
 
-    // 3. Evaluate Wind-Shear Velocity Envelope CBF
+    // 3. Evaluate DGCA Digital Sky Red Zone Airspace CBF Boundary Repulsion
+    if (dgcaAirspaceEnabled) {
+      const dgcaZones = DGCA_AIRSPACE_ZONES[env.testRange] ?? [];
+      for (const zone of dgcaZones) {
+        if (zone.zoneClass !== 'RED' || !zone.cbfEnforced) continue;
+        if (y > zone.ceilingM + 4) continue;
+        const dx = x - zone.x;
+        const dz = z - zone.z;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        const rSafe = zone.radius + 5.5;
+        const hVal = dist - rSafe;
+        if (hVal < minBarrierH) {
+          minBarrierH = hVal;
+          activeConstraint = `DGCA RED: ${zone.name}`;
+        }
+        if (cbfShieldEnabled && hVal < 9.5) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const hDot = nx * safeVx + nz * safeVz;
+          const cbfLhs = hDot + gammaCbf * hVal;
+          if (cbfLhs < 0) {
+            safeVx -= cbfLhs * nx;
+            safeVz -= cbfLhs * nz;
+            cbfOverride = true;
+            activeConstraint = `DGCA RED ZONE (${zone.name}) · CBF Repulsion`;
+          }
+        }
+      }
+    }
+
+    // 4. Evaluate Wind-Shear Velocity Envelope CBF
     const totalExpectedWind = env.windSpeedMs + faults.crosswindShearMs;
     if (cbfShieldEnabled && totalExpectedWind >= 14.5) {
       const safeCap = Math.max(5.0, 12.5 - (totalExpectedWind - 14.5) * 0.55);
@@ -510,9 +562,13 @@ export function stepDronePhysics(
   const windVz = -Math.cos(windRad) * totalWindMs;
   const windVy = faults.crosswindShearMs > 0 ? Math.sin(Date.now() * 0.0061) * (faults.crosswindShearMs * 0.18) : 0;
 
-  // Rotor efficiency degradation authority factor
-  const rotorLoss = faults.rotorEfficiencyLossPct / 100;
-  const effectiveAuthority = Math.max(0.52, 1 - rotorLoss * 0.45);
+  // Rotor efficiency degradation authority factor (supports independent M1..M4 health 20..100%)
+  const healthArr: [number, number, number, number] = faults.rotorHealthPct ?? [100, 100, 100, 100];
+  const avgRotorLoss =
+    healthArr.reduce((acc, h) => acc + Math.max(0, 100 - h), 0) / (4 * 100);
+  const maxRotorLoss = Math.max(...healthArr.map((h) => (100 - h) / 100));
+  const rotorLoss = Math.max(avgRotorLoss, maxRotorLoss * 0.65);
+  const effectiveAuthority = Math.max(0.45, 1 - rotorLoss * 0.48);
 
   if (armed && y > 0.4) {
     const residualWindFactor = 0.15 + rotorLoss * 0.14;
@@ -579,19 +635,27 @@ export function stepDronePhysics(
       ? Math.max(-30, Math.min(30, (Math.asin(Math.max(-1, Math.min(1, bodyAirRight / Math.max(0.8, airspeedMs)))) * 180) / Math.PI))
       : 0;
 
-  // Actuator asymmetry disturbance (mitigated by FDIR control-allocation mixer)
-  const motorSignPitch = faults.rotorLossMotorIndex < 2 ? 1 : -1;
-  const motorSignRoll = faults.rotorLossMotorIndex % 2 === 0 ? -1 : 1;
-  const rotorAttitudeDisturb = armed && rotorLoss > 0 ? rotorLoss * 11 * (0.45 + 0.15 * Math.sin(Date.now() * 0.008)) : 0;
+  // Actuator asymmetry disturbance across all 4 rotors (mitigated by B_W+ control allocator)
+  const loss0 = (100 - healthArr[0]) / 100;
+  const loss1 = (100 - healthArr[1]) / 100;
+  const loss2 = (100 - healthArr[2]) / 100;
+  const loss3 = (100 - healthArr[3]) / 100;
+  const pitchAsym = (loss0 + loss1 - loss2 - loss3) * 8.5;
+  const rollAsym = (loss1 + loss3 - loss0 - loss2) * 8.5;
+  const rotorOsc = 0.45 + 0.18 * Math.sin(Date.now() * 0.0085);
   const shearRollKick = armed && faults.crosswindShearMs > 0 ? Math.sin(Date.now() * 0.0065) * faults.crosswindShearMs * 0.55 : 0;
   const imuDriftBias = faults.imuDrift ? Math.sin(Date.now() * 0.003) * 9.5 : 0;
   const windTilt = armed ? Math.min(12, totalWindMs * 0.36) : 0;
 
+  const massShiftKg = faults.payloadMassShiftKg ?? 0;
+  const cgPitchBiasDeg = armed ? massShiftKg * 4.2 : 0;
+  const cgRollBiasDeg = armed ? massShiftKg * 2.1 : 0;
+
   const targetPitch = armed
-    ? Math.max(-32, Math.min(32, -bodyFwdVel * 1.9 + windTilt * 0.4 + motorSignPitch * rotorAttitudeDisturb + imuDriftBias))
+    ? Math.max(-32, Math.min(32, -bodyFwdVel * 1.9 + windTilt * 0.4 + pitchAsym * rotorOsc + cgPitchBiasDeg + imuDriftBias))
     : 0;
   const targetRoll = armed
-    ? Math.max(-32, Math.min(32, bodyRightVel * 1.9 - windTilt * 0.3 + motorSignRoll * rotorAttitudeDisturb + shearRollKick + imuDriftBias * 0.6))
+    ? Math.max(-32, Math.min(32, bodyRightVel * 1.9 - windTilt * 0.3 + rollAsym * rotorOsc + cgRollBiasDeg + shearRollKick + imuDriftBias * 0.6))
     : 0;
 
   const pitchDeg = prev.pitchDeg + (targetPitch - prev.pitchDeg) * Math.min(1, dt * 6.5);
@@ -607,67 +671,81 @@ export function stepDronePhysics(
   if (yawDelta < -180) yawDelta += 360;
   const rDegS = Number((yawDelta / Math.max(dt, 0.016) + noise(sn, 0.25 * filterGain)).toFixed(2));
 
-  // Propulsion & FDIR Control-Allocation Mixer
-  const payloadFactor = 1 + settings.drone.payloadKg * 0.1;
+  // Propulsion & Weighted Moore-Penrose Pseudo-Inverse Control Allocator B_W^+ = W B^T (B W B^T)^-1
+  const payloadFactor = 1 + (settings.drone.payloadKg + Math.abs(massShiftKg) * 0.45) * 0.1;
   const airframeBaseRpm =
     settings.drone.airframe === 'Cargo-Heavy'
       ? 4800
+      : settings.drone.airframe === 'Fixed-Wing VTOL'
+      ? 5400
       : settings.drone.airframe === 'Hex-H6'
       ? 5200
       : 5600;
-  const hoverThrottle = armed ? Math.min(84, 45 * payloadFactor + totalWindMs * 0.78) : 0;
-  const climbDelta = armed ? vy * 3.8 : 0;
-  const speedDelta = armed ? groundspeedMs * 0.95 : 0;
+  const hoverThrottle = armed ? Math.min(82, 44 * payloadFactor + totalWindMs * 0.75) : 0;
+  const climbDelta = armed ? vy * 3.9 : 0;
+  const speedDelta = armed ? groundspeedMs * 0.92 : 0;
 
+  // CG payload shift directly loads front (+massShiftKg) or rear (-massShiftKg) rotors via B_W^+
+  const cgFrontLoad = massShiftKg * 7.2;
+  const cgRightLoad = massShiftKg * 3.1;
   const motorOffsets = [
-    -pitchDeg * 0.35 + rollDeg * 0.35,
-    -pitchDeg * 0.35 - rollDeg * 0.35,
-    pitchDeg * 0.35 + rollDeg * 0.35,
-    pitchDeg * 0.35 - rollDeg * 0.35,
+    -pitchDeg * 0.35 + rollDeg * 0.35 + cgFrontLoad - cgRightLoad,
+    -pitchDeg * 0.35 - rollDeg * 0.35 + cgFrontLoad + cgRightLoad,
+    pitchDeg * 0.35 + rollDeg * 0.35 - cgFrontLoad - cgRightLoad,
+    pitchDeg * 0.35 - rollDeg * 0.35 - cgFrontLoad + cgRightLoad,
   ];
 
-  const fdirMixerActive = faults.rotorEfficiencyLossPct >= 10 || faults.motorImbalance;
+  const wNorm = healthArr.map((h) => Math.max(0.2, Math.min(1.0, h / 100)));
+  const wSum = wNorm.reduce((a, b) => a + b, 0);
+  const wMax = Math.max(...wNorm);
+  const wMin = Math.min(...wNorm);
+  const allocatorConditionNumber = Number((wMax / Math.max(0.15, wMin) + Math.abs(massShiftKg) * 0.14).toFixed(2));
+  const fdirMixerActive = wMin < 0.95 || faults.motorImbalance || Math.abs(massShiftKg) > 0.15;
 
   const motors: MotorTelemetry[] = prev.motors.map((m, idx) => {
-    const isDegradedMotor =
-      (faults.rotorEfficiencyLossPct >= 10 && idx === faults.rotorLossMotorIndex) ||
-      (faults.motorImbalance && idx === 1);
-    const lossPct =
-      faults.rotorEfficiencyLossPct >= 10 && idx === faults.rotorLossMotorIndex
-        ? faults.rotorEfficiencyLossPct
-        : faults.motorImbalance && idx === 1
-        ? 25
-        : 0;
-    const efficiencyPct = Math.max(40, 100 - lossPct);
-    // Opposing motors boost throttle under FDIR mixer reconfiguration to preserve lift & attitude
-    const mixerCompBoost = fdirMixerActive && !isDegradedMotor ? lossPct * 0.32 : 0;
+    const efficiencyPct = Math.max(20, Math.min(100, Math.round(healthArr[idx])));
+    const lossPct = 100 - efficiencyPct;
+    const isDegradedMotor = lossPct >= 8;
 
-    const rawThrottle = armed
-      ? Math.max(12, Math.min(100, hoverThrottle + climbDelta + speedDelta + motorOffsets[idx] + mixerCompBoost))
+    // Weighted pseudo-inverse lift allocation factor: (w_i / sum(w)) * 4
+    // Healthy rotors automatically absorb lost lift from degraded rotors!
+    const nominalShare = 0.25;
+    const reallocatedShare = wNorm[idx] / Math.max(0.4, wSum);
+    const boostRatio = fdirMixerActive ? Math.max(0, (reallocatedShare - nominalShare) / nominalShare) : 0;
+    const allocatorBoostPct = armed ? Number((boostRatio * 100).toFixed(1)) : 0;
+
+    const baseDemand = hoverThrottle + climbDelta + speedDelta + motorOffsets[idx];
+    const reallocatedThrottle = armed
+      ? Math.max(12, Math.min(100, baseDemand * (1 + boostRatio * 0.88)))
       : 0;
-    const effectiveThrottle = isDegradedMotor ? rawThrottle * (efficiencyPct / 100) : rawThrottle;
+    const effectiveLiftThrottle = reallocatedThrottle * (efficiencyPct / 100);
+    const pwmUs = armed ? Math.round(1000 + (reallocatedThrottle / 100) * 1000) : 1000;
     const rpm = armed
-      ? Math.round(airframeBaseRpm * (0.45 + (effectiveThrottle / 100) * 1.05) + noise(sn, 60))
+      ? Math.round(airframeBaseRpm * (0.42 + (effectiveLiftThrottle / 100) * 1.12) + noise(sn, 55))
       : 0;
     const targetTemp =
       env.ambientTempC +
-      (armed ? 14 + rawThrottle * 0.44 + (isDegradedMotor ? lossPct * 0.45 : 0) : 4);
+      (armed ? 14 + reallocatedThrottle * 0.46 + (isDegradedMotor ? lossPct * 0.38 : 0) : 4);
     const tempC = m.tempC + (targetTemp - m.tempC) * Math.min(1, dt * 0.5);
-    const currentA = armed ? Number((2.3 + (rawThrottle / 100) * 13.2 + (isDegradedMotor ? 2.4 : 0)).toFixed(2)) : 0.2;
+    const currentA = armed
+      ? Number((2.2 + (reallocatedThrottle / 100) * 13.8 + (isDegradedMotor ? 2.1 : 0)).toFixed(2))
+      : 0.2;
     const status: MotorTelemetry['status'] =
-      lossPct >= 20
+      lossPct >= 25
         ? 'Fault'
-        : lossPct >= 10 || tempC > 68 || rawThrottle > 90
+        : lossPct >= 10 || tempC > 68 || reallocatedThrottle > 90
         ? 'Warning'
-        : tempC > 55
+        : tempC > 55 || allocatorBoostPct >= 12
         ? 'Elevated'
         : 'Nominal';
 
     return {
       ...m,
       rpm,
-      throttlePct: Math.round(rawThrottle),
+      pwmUs,
+      throttlePct: Math.round(reallocatedThrottle),
       efficiencyPct,
+      allocatorBoostPct,
       tempC: Number(tempC.toFixed(1)),
       currentA,
       status,
@@ -717,8 +795,29 @@ export function stepDronePhysics(
   const baseAttInnov =
     (faults.imuDrift ? 6.8 : 0.14) +
     (faults.rotorEfficiencyLossPct / 100) * 3.8 +
+    Math.abs(massShiftKg) * 0.75 +
     faults.crosswindShearMs * 0.12 +
     Math.abs(noise(sn, 0.06));
+
+  // Live Blade Element Momentum Theory (BEMT) Propeller Efficiency: eta_p = J * C_T / C_P
+  const avgRpm = motors.reduce((acc, m) => acc + m.rpm, 0) / 4;
+  const nRevSec = Math.max(15, avgRpm / 60);
+  const propDiamM = settings.drone.airframe === 'Fixed-Wing VTOL' ? 0.56 : 0.42;
+  const advanceRatioJ = armed ? Number(Math.min(0.85, airspeedMs / (nRevSec * propDiamM)).toFixed(3)) : 0;
+  const thrustCoeffCt = Number(Math.max(0.015, 0.108 - 0.088 * advanceRatioJ - 0.032 * advanceRatioJ * advanceRatioJ).toFixed(4));
+  const powerCoeffCp = Number(Math.max(0.018, 0.049 + 0.014 * advanceRatioJ - 0.038 * advanceRatioJ * advanceRatioJ).toFixed(4));
+  const propellerEfficiencyPct = armed
+    ? Number(Math.max(0, Math.min(86.4, (advanceRatioJ * thrustCoeffCt / powerCoeffCp) * 100 + (advanceRatioJ < 0.06 ? 62.5 : 0))).toFixed(1))
+    : 0;
+
+  // CAIR Visual-Inertial Odometry (VIO) SLAM state for GPS-denied canyons
+  const vioSlamActive = navicCompromised;
+  const vioTrackedFeatures = Math.max(
+    42,
+    Math.round(168 - env.fogDensity * 72 - env.rainIntensity * 34 + Math.sin(Date.now() * 0.002) * 12)
+  );
+  const vioDriftRatePct = Number((0.09 + env.fogDensity * 0.18 + Math.abs(massShiftKg) * 0.02).toFixed(2));
+  const vioConfidencePct = Number(Math.max(76, Math.min(99.2, 98.6 - env.fogDensity * 14 - env.rainIntensity * 7)).toFixed(1));
 
   const nisChiSquare = Number(
     Math.min(
@@ -728,7 +827,10 @@ export function stepDronePhysics(
   );
 
   const activeFaultLabels: string[] = [];
-  if (faults.rotorEfficiencyLossPct >= 10) activeFaultLabels.push(`Rotor M${faults.rotorLossMotorIndex + 1} (${faults.rotorEfficiencyLossPct}% loss)`);
+  healthArr.forEach((h, idx) => {
+    if (h <= 90) activeFaultLabels.push(`M${idx + 1} (${h}% health)`);
+  });
+  if (Math.abs(massShiftKg) >= 0.25) activeFaultLabels.push(`CG Shift ${massShiftKg > 0 ? '+' : ''}${massShiftKg.toFixed(1)}kg`);
   if (faults.navicFaultMode !== 'NOMINAL') activeFaultLabels.push(`NavIC ${faults.navicFaultMode}`);
   else if (faults.gpsLoss) activeFaultLabels.push('NavIC Loss');
   if (faults.crosswindShearMs >= 5) activeFaultLabels.push(`Wind Shear +${faults.crosswindShearMs}m/s`);
@@ -889,6 +991,20 @@ export function stepDronePhysics(
       missionProgressPct,
       activeWaypointIndex,
       signalStrengthPct,
+      targetAltitudeM,
+      allocatorConditionNumber,
+      bemt: {
+        advanceRatioJ,
+        thrustCoeffCt,
+        powerCoeffCp,
+        propellerEfficiencyPct,
+      },
+      vioSlam: {
+        active: vioSlamActive,
+        trackedFeatures: vioTrackedFeatures,
+        driftRatePct: vioDriftRatePct,
+        confidencePct: vioConfidencePct,
+      },
       motors,
       trail,
       sensors: {
@@ -899,7 +1015,7 @@ export function stepDronePhysics(
           satellites,
           hdop: navicCompromised ? 5.2 : settings.sensors.gpsMode === 'NavIC-RTK' ? 0.58 : 1.1,
           signalDbm: navicCompromised ? -114 : Math.round(-60 - distFromHq * 0.08),
-          navSource: navicCompromised ? 'INS Dead-Reckoning' : 'NavIC/IRNSS + INS',
+          navSource: navicCompromised ? 'CAIR VIO SLAM + INS' : 'NavIC NVS-03 + INS',
           status:
             faults.navicFaultMode === 'SPOOFING'
               ? 'Spoofed'

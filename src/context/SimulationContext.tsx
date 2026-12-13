@@ -5,6 +5,7 @@ import {
   getRangeConfig,
   INITIAL_MISSION_HISTORY,
 } from '../data/worldEnvironment';
+import { DGCA_AIRSPACE_ZONES, GpsFailoverMode } from '../data/indianAerospaceData';
 import { computeAIDecisions, optimizeWaypointsAI } from '../engine/aiDecisionEngine';
 import {
   createInitialDroneState,
@@ -20,6 +21,7 @@ import {
   EnvironmentState,
   FaultInjectionState,
   FlightControlInput,
+  IndianMissionPreset,
   MissionRecord,
   ModuleId,
   NavicFaultMode,
@@ -59,7 +61,9 @@ const INITIAL_FAULTS: FaultInjectionState = {
   motorImbalance: false,
   rotorLossMotorIndex: 1,
   rotorEfficiencyLossPct: 0,
+  rotorHealthPct: [100, 100, 100, 100],
   crosswindShearMs: 0,
+  payloadMassShiftKg: 0,
 };
 
 interface SimulationContextValue {
@@ -73,6 +77,21 @@ interface SimulationContextValue {
   setAnalystOpen: (open: boolean) => void;
   aeroDrawerOpen: boolean;
   setAeroDrawerOpen: (open: boolean) => void;
+  spaceResourcesOpen: boolean;
+  setSpaceResourcesOpen: (open: boolean) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  pipGimbalVisible: boolean;
+  setPipGimbalVisible: (visible: boolean) => void;
+  windStreamlinesEnabled: boolean;
+  setWindStreamlinesEnabled: (enabled: boolean) => void;
+  windStreamlinesEnabledRef: React.MutableRefObject<boolean>;
+  dgcaAirspaceEnabled: boolean;
+  setDgcaAirspaceEnabled: (enabled: boolean) => void;
+  dgcaAirspaceEnabledRef: React.MutableRefObject<boolean>;
+  gpsFailoverMode: GpsFailoverMode;
+  setGpsFailoverMode: (mode: GpsFailoverMode) => void;
+  probeDgcaRedZone: () => void;
   cbfShieldEnabled: boolean;
   setCbfShieldEnabled: (enabled: boolean) => void;
   triggerAggressiveCbfProbe: () => void;
@@ -83,6 +102,16 @@ interface SimulationContextValue {
   clearPendingAnalystPrompt: () => void;
   activeTacticalPreset: TacticalFlightPreset;
   engageTacticalMode: (preset: TacticalFlightPreset) => void;
+  targetAltitudeM: number;
+  setTargetAltitudeM: (altM: number) => void;
+  airframeMode: 'QUAD_X' | 'FIXED_WING_VTOL';
+  setAirframeMode: (mode: 'QUAD_X' | 'FIXED_WING_VTOL') => void;
+  airframeModeRef: React.MutableRefObject<'QUAD_X' | 'FIXED_WING_VTOL'>;
+  indianMissionPreset: IndianMissionPreset;
+  selectIndianMissionPreset: (preset: IndianMissionPreset) => void;
+  wireframeTerrain: boolean;
+  setWireframeTerrain: (enabled: boolean) => void;
+  wireframeTerrainRef: React.MutableRefObject<boolean>;
 
   drone: DroneState;
   droneRef: React.MutableRefObject<DroneState>;
@@ -149,8 +178,10 @@ interface SimulationContextValue {
   // FDIR & Fault Injection
   toggleFault: (fault: 'gpsLoss' | 'commDrop' | 'imuDrift' | 'lowBatteryTest' | 'motorImbalance') => void;
   setRotorEfficiencyLoss: (motorIdx: number, lossPct: number) => void;
+  setIndividualRotorHealth: (motorIdx: number, healthPct: number) => void;
   setNavicFaultMode: (mode: NavicFaultMode) => void;
   setCrosswindShear: (shearMs: number) => void;
+  setPayloadMassShift: (kg: number) => void;
   triggerFdirAutonomousReplan: (reason?: string) => void;
   clearAllFaults: () => void;
   acknowledgeAlert: (id: string) => void;
@@ -175,19 +206,55 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
   const [splashVisible, setSplashVisible] = useState<boolean>(true);
   const [analystOpen, setAnalystOpenState] = useState<boolean>(false);
   const [aeroDrawerOpen, setAeroDrawerOpenState] = useState<boolean>(false);
+  const [spaceResourcesOpen, setSpaceResourcesOpenState] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [pipGimbalVisible, setPipGimbalVisible] = useState<boolean>(true);
+  const [windStreamlinesEnabled, setWindStreamlinesEnabled] = useState<boolean>(true);
+  const [dgcaAirspaceEnabled, setDgcaAirspaceEnabled] = useState<boolean>(true);
+  const [gpsFailoverMode, setGpsFailoverModeState] = useState<GpsFailoverMode>('NOMINAL');
   const [cbfShieldEnabled, setCbfShieldEnabled] = useState<boolean>(true);
   const [packetDropRatePct, setPacketDropRatePct] = useState<number>(0);
   const [pendingAnalystPrompt, setPendingAnalystPrompt] = useState<string | null>(null);
   const [activeTacticalPreset, setActiveTacticalPreset] = useState<TacticalFlightPreset>('HOVER');
+  const [targetAltitudeM, setTargetAltitudeMState] = useState<number>(16);
+  const [airframeMode, setAirframeMode] = useState<'QUAD_X' | 'FIXED_WING_VTOL'>('QUAD_X');
+  const [indianMissionPreset, setIndianMissionPreset] = useState<IndianMissionPreset>('MUM_T_SWARM');
+  const [wireframeTerrain, setWireframeTerrain] = useState<boolean>(false);
 
   const setAnalystOpen = useCallback((open: boolean) => {
     setAnalystOpenState(open);
-    if (open) setAeroDrawerOpenState(false);
+    if (open) {
+      setAeroDrawerOpenState(false);
+      setSpaceResourcesOpenState(false);
+    }
   }, []);
 
   const setAeroDrawerOpen = useCallback((open: boolean) => {
     setAeroDrawerOpenState(open);
-    if (open) setAnalystOpenState(false);
+    if (open) {
+      setAnalystOpenState(false);
+      setSpaceResourcesOpenState(false);
+    }
+  }, []);
+
+  const setSpaceResourcesOpen = useCallback((open: boolean) => {
+    setSpaceResourcesOpenState(open);
+    if (open) {
+      setAnalystOpenState(false);
+      setAeroDrawerOpenState(false);
+    }
+  }, []);
+
+  // Global Ctrl+K / Cmd+K shortcut for Next-Gen Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const [environment, setEnvironment] = useState<EnvironmentState>(DEFAULT_ENVIRONMENT);
@@ -257,6 +324,11 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
   const swarmFormationRef = useRef<SwarmFormation>(swarmFormation);
   const showCorridorsRef = useRef<boolean>(showCorridors);
   const cbfShieldEnabledRef = useRef<boolean>(cbfShieldEnabled);
+  const windStreamlinesEnabledRef = useRef<boolean>(windStreamlinesEnabled);
+  const dgcaAirspaceEnabledRef = useRef<boolean>(dgcaAirspaceEnabled);
+  const targetAltitudeMRef = useRef<number>(targetAltitudeM);
+  const airframeModeRef = useRef<'QUAD_X' | 'FIXED_WING_VTOL'>(airframeMode);
+  const wireframeTerrainRef = useRef<boolean>(wireframeTerrain);
   const pausedRef = useRef<boolean>(simulationPaused);
   const controlInputRef = useRef<FlightControlInput>({
     forward: false,
@@ -283,6 +355,11 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
   swarmFormationRef.current = swarmFormation;
   showCorridorsRef.current = showCorridors;
   cbfShieldEnabledRef.current = cbfShieldEnabled;
+  windStreamlinesEnabledRef.current = windStreamlinesEnabled;
+  dgcaAirspaceEnabledRef.current = dgcaAirspaceEnabled;
+  targetAltitudeMRef.current = targetAltitudeM;
+  airframeModeRef.current = airframeMode;
+  wireframeTerrainRef.current = wireframeTerrain;
   pausedRef.current = simulationPaused;
 
   const notify = useCallback((msg: string) => {
@@ -401,7 +478,9 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
         swarmEnabledRef.current,
         swarmFormationRef.current,
         rtlTargetRef.current,
-        cbfShieldEnabledRef.current
+        cbfShieldEnabledRef.current,
+        dgcaAirspaceEnabledRef.current,
+        targetAltitudeMRef.current
       );
 
       droneRef.current = nextState;
@@ -673,8 +752,26 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
     notify('EMERGENCY TERMINATION triggered — virtual propulsion bus cut.');
   }, [missionId, notify, saveCurrentFlightToHistory]);
 
+  const setTargetAltitudeM = useCallback((altM: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(altM)));
+    setTargetAltitudeMState(clamped);
+    targetAltitudeMRef.current = clamped;
+    const cur = droneRef.current;
+    if (clamped >= 1 && (cur.mode === 'STANDBY' || cur.mode === 'EMERGENCY_STOP')) {
+      const next: DroneState = { ...cur, armed: true, mode: 'TAKING_OFF', targetAltitudeM: clamped };
+      droneRef.current = next;
+      setDrone(next);
+    } else if (clamped < 1 && (cur.mode === 'HOVER' || cur.mode === 'TAKING_OFF')) {
+      const next: DroneState = { ...cur, mode: 'LANDING', targetAltitudeM: 0 };
+      droneRef.current = next;
+      setDrone(next);
+    }
+  }, []);
+
   const resetSimulation = useCallback(() => {
     rtlTargetRef.current = null;
+    setTargetAltitudeMState(16);
+    targetAltitudeMRef.current = 16;
     const fresh = createInitialDroneState(environmentRef.current.testRange);
     droneRef.current = fresh;
     startBatteryRef.current = fresh.sensors.battery.percentage;
@@ -758,6 +855,93 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
     );
   }, [notify]);
 
+  const probeDgcaRedZone = useCallback(() => {
+    setDgcaAirspaceEnabled(true);
+    setCbfShieldEnabled(true);
+    const zones = DGCA_AIRSPACE_ZONES[environmentRef.current.testRange] ?? [];
+    const redZone = zones.find((z) => z.zoneClass === 'RED');
+    if (!redZone) return;
+    setPlannerAlgorithm('DIRECT');
+    setWaypoints([
+      {
+        id: 'wp-dgca-red-probe',
+        label: `DGCA Red Zone Probe (${redZone.name})`,
+        x: redZone.x,
+        z: redZone.z,
+        altitudeM: 18,
+        speedMs: 13,
+        action: 'Hover',
+      },
+    ]);
+    const cur = droneRef.current;
+    const approachX = redZone.x + redZone.radius + 7.5;
+    const approachZ = redZone.z;
+    const next: DroneState = {
+      ...cur,
+      armed: true,
+      mode: 'AUTONOMOUS',
+      activeWaypointIndex: 0,
+      position: { x: approachX, y: 18, z: approachZ },
+      velocity: { x: -8.5, y: 0, z: 0 },
+    };
+    droneRef.current = next;
+    setDrone(next);
+    notify(`DGCA Red Zone Probe: Approaching ${redZone.name} — automated CBF repulsion barrier engaged.`);
+  }, [notify]);
+
+  const setGpsFailoverMode = useCallback(
+    (mode: GpsFailoverMode) => {
+      setGpsFailoverModeState(mode);
+      if (mode === 'FULL_DENIED_INS') {
+        setFaults((prev) => ({ ...prev, navicFaultMode: 'JAMMING', gpsLoss: true }));
+        notify('GPS/NavIC Denied — Seamless failover to CAIR Visual-Inertial Odometry (VIO) SLAM + INS.');
+      } else if (mode === 'GPS_JAMMED_NAVIC_FAILOVER') {
+        setFaults((prev) => ({ ...prev, navicFaultMode: 'NOMINAL', gpsLoss: false }));
+        notify('L1/L5 GPS Jammed — ISRO 28nm NavIC S-Band (2492.028 MHz) anti-jam lock engaged.');
+      } else {
+        setFaults((prev) => ({ ...prev, navicFaultMode: 'NOMINAL', gpsLoss: false }));
+        notify('ISRO NVS-03 / NavIC 28nm ASIC L1 + L5 + S-Band triple-frequency RTK nominal.');
+      }
+    },
+    [notify]
+  );
+
+  const selectIndianMissionPreset = useCallback(
+    (preset: IndianMissionPreset) => {
+      setIndianMissionPreset(preset);
+      if (preset === 'QUAD_X_ISR') {
+        setAirframeMode('QUAD_X');
+        setSwarmEnabled(false);
+        setMissionId('CAIR-ISR-SLAM-01');
+        setSettings((prev) => ({
+          ...prev,
+          drone: { ...prev.drone, airframe: 'Quad-X4', maxHorizontalSpeedMs: 16, payloadKg: 1.4, batteryCapacityMah: 10000 },
+        }));
+        notify('Preset Loaded: Quad-X Tactical ISR (DRDO CAIR GPS-Denied VIO SLAM profile).');
+      } else if (preset === 'MALE_HALE_RPAS') {
+        setAirframeMode('FIXED_WING_VTOL');
+        setSwarmEnabled(false);
+        setMissionId('ADE-MALE-6T-04');
+        setSettings((prev) => ({
+          ...prev,
+          drone: { ...prev.drone, airframe: 'Fixed-Wing VTOL', maxHorizontalSpeedMs: 22, payloadKg: 4.2, batteryCapacityMah: 22000 },
+        }));
+        notify('Preset Loaded: MALE/HALE-RPAS (DRDO ADE 6-Ton Strategic Endurance Fixed-Wing VTOL profile).');
+      } else {
+        setAirframeMode('QUAD_X');
+        setSwarmEnabled(true);
+        setSwarmFormation('V_WEDGE');
+        setMissionId('ADE-MUMT-SWARM-09');
+        setSettings((prev) => ({
+          ...prev,
+          drone: { ...prev.drone, airframe: 'Quad-X4', maxHorizontalSpeedMs: 19, payloadKg: 2.0, batteryCapacityMah: 14000 },
+        }));
+        notify('Preset Loaded: MUM-T (Manned-Unmanned Teaming) 3-UAV Loyal Wingman Swarm.');
+      }
+    },
+    [notify]
+  );
+
   const engageTacticalMode = useCallback(
     (preset: TacticalFlightPreset) => {
       setActiveTacticalPreset(preset);
@@ -789,11 +973,18 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
         notify('Tactical Mode: TERRAIN FOLLOW — LIDAR AGL contour tracking circuit active.');
       } else if (preset === 'FDIR_RECOVERY') {
         // Ensure a realistic degraded actuator scenario if currently fault-free
-        setFaults((prev) =>
-          prev.rotorEfficiencyLossPct < 15
-            ? { ...prev, rotorLossMotorIndex: 1, rotorEfficiencyLossPct: 30, motorImbalance: true }
-            : prev
-        );
+        setFaults((prev) => {
+          if (prev.rotorEfficiencyLossPct >= 15) return prev;
+          const nextHealth: [number, number, number, number] = [...prev.rotorHealthPct];
+          nextHealth[1] = 70;
+          return {
+            ...prev,
+            rotorLossMotorIndex: 1,
+            rotorEfficiencyLossPct: 30,
+            rotorHealthPct: nextHealth,
+            motorImbalance: true,
+          };
+        });
         const cur = droneRef.current;
         const next: DroneState = {
           ...cur,
@@ -939,6 +1130,8 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
         if (fault === 'motorImbalance') {
           next.rotorEfficiencyLossPct = nextVal ? 25 : 0;
           next.rotorLossMotorIndex = 1;
+          const nextHealth: [number, number, number, number] = [100, nextVal ? 75 : 100, 100, 100];
+          next.rotorHealthPct = nextHealth;
         }
         return next;
       });
@@ -946,15 +1139,44 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
+  const setIndividualRotorHealth = useCallback((motorIdx: number, healthPct: number) => {
+    const clampedHealth = Math.max(20, Math.min(100, Math.round(healthPct)));
+    setFaults((prev) => {
+      const nextHealth: [number, number, number, number] = [...prev.rotorHealthPct];
+      nextHealth[motorIdx] = clampedHealth;
+      let worstIdx = 0;
+      let worstLoss = 0;
+      for (let i = 0; i < 4; i++) {
+        const loss = 100 - nextHealth[i];
+        if (loss > worstLoss) {
+          worstLoss = loss;
+          worstIdx = i;
+        }
+      }
+      return {
+        ...prev,
+        rotorHealthPct: nextHealth,
+        rotorLossMotorIndex: worstIdx,
+        rotorEfficiencyLossPct: worstLoss,
+        motorImbalance: worstLoss >= 10,
+      };
+    });
+  }, []);
+
   const setRotorEfficiencyLoss = useCallback(
     (motorIdx: number, lossPct: number) => {
-      const clamped = Math.max(0, Math.min(60, Math.round(lossPct)));
-      setFaults((prev) => ({
-        ...prev,
-        rotorLossMotorIndex: motorIdx,
-        rotorEfficiencyLossPct: clamped,
-        motorImbalance: clamped >= 10,
-      }));
+      const clamped = Math.max(0, Math.min(80, Math.round(lossPct)));
+      setFaults((prev) => {
+        const nextHealth: [number, number, number, number] = [100, 100, 100, 100];
+        nextHealth[motorIdx] = Math.max(20, 100 - clamped);
+        return {
+          ...prev,
+          rotorLossMotorIndex: motorIdx,
+          rotorEfficiencyLossPct: clamped,
+          rotorHealthPct: nextHealth,
+          motorImbalance: clamped >= 10,
+        };
+      });
       if (clamped >= 35 && droneRef.current.armed) {
         triggerFdirAutonomousReplan(`Rotor M${motorIdx + 1} ${clamped}% loss isolated; A* recovery corridor armed.`);
       }
@@ -977,7 +1199,14 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
   );
 
   const setCrosswindShear = useCallback((shearMs: number) => {
-    setFaults((prev) => ({ ...prev, crosswindShearMs: Math.max(0, Math.min(22, shearMs)) }));
+    setFaults((prev) => ({ ...prev, crosswindShearMs: Math.max(0, Math.min(25, shearMs)) }));
+  }, []);
+
+  const setPayloadMassShift = useCallback((kg: number) => {
+    setFaults((prev) => ({
+      ...prev,
+      payloadMassShiftKg: Number(Math.max(-2.0, Math.min(2.0, kg)).toFixed(1)),
+    }));
   }, []);
 
   const clearAllFaults = useCallback(() => {
@@ -1044,6 +1273,21 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       setAnalystOpen,
       aeroDrawerOpen,
       setAeroDrawerOpen,
+      spaceResourcesOpen,
+      setSpaceResourcesOpen,
+      commandPaletteOpen,
+      setCommandPaletteOpen,
+      pipGimbalVisible,
+      setPipGimbalVisible,
+      windStreamlinesEnabled,
+      setWindStreamlinesEnabled,
+      windStreamlinesEnabledRef,
+      dgcaAirspaceEnabled,
+      setDgcaAirspaceEnabled,
+      dgcaAirspaceEnabledRef,
+      gpsFailoverMode,
+      setGpsFailoverMode,
+      probeDgcaRedZone,
       cbfShieldEnabled,
       setCbfShieldEnabled,
       triggerAggressiveCbfProbe,
@@ -1054,6 +1298,16 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       clearPendingAnalystPrompt,
       activeTacticalPreset,
       engageTacticalMode,
+      targetAltitudeM,
+      setTargetAltitudeM,
+      airframeMode,
+      setAirframeMode,
+      airframeModeRef,
+      indianMissionPreset,
+      selectIndianMissionPreset,
+      wireframeTerrain,
+      setWireframeTerrain,
+      wireframeTerrainRef,
       drone,
       droneRef,
       environment,
@@ -1106,8 +1360,10 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       applyPlannedPathToMission,
       toggleFault,
       setRotorEfficiencyLoss,
+      setIndividualRotorHealth,
       setNavicFaultMode,
       setCrosswindShear,
+      setPayloadMassShift,
       triggerFdirAutonomousReplan,
       clearAllFaults,
       acknowledgeAlert,
@@ -1127,6 +1383,15 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       setAnalystOpen,
       aeroDrawerOpen,
       setAeroDrawerOpen,
+      spaceResourcesOpen,
+      setSpaceResourcesOpen,
+      commandPaletteOpen,
+      pipGimbalVisible,
+      windStreamlinesEnabled,
+      dgcaAirspaceEnabled,
+      gpsFailoverMode,
+      setGpsFailoverMode,
+      probeDgcaRedZone,
       cbfShieldEnabled,
       triggerAggressiveCbfProbe,
       packetDropRatePct,
@@ -1135,6 +1400,12 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       clearPendingAnalystPrompt,
       activeTacticalPreset,
       engageTacticalMode,
+      targetAltitudeM,
+      setTargetAltitudeM,
+      airframeMode,
+      indianMissionPreset,
+      selectIndianMissionPreset,
+      wireframeTerrain,
       drone,
       environment,
       waypoints,
@@ -1173,8 +1444,10 @@ export function SimulationProvider({ children }: { children: React.ReactNode }) 
       applyPlannedPathToMission,
       toggleFault,
       setRotorEfficiencyLoss,
+      setIndividualRotorHealth,
       setNavicFaultMode,
       setCrosswindShear,
+      setPayloadMassShift,
       triggerFdirAutonomousReplan,
       clearAllFaults,
       acknowledgeAlert,

@@ -172,17 +172,29 @@ export const MavlinkBusStrip: React.FC = () => {
           className="flex items-center gap-2 text-left cursor-pointer group"
         >
           <Terminal className="w-3.5 h-3.5 text-[#38BDF8]" />
-          <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#38BDF8] transition-colors">
-            MAVLink 2.0 / STANAG 4586 Bus
+          <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#38BDF8] transition-colors whitespace-nowrap">
+            MAVLink 2.0 / STANAG 4586
           </span>
           <span className="hidden md:inline text-slate-500">·</span>
-          <span className="hidden md:inline text-slate-500 dark:text-slate-400 truncate max-w-[340px]">
-            {latest ? `[#${latest.seq}] ${latest.msgName} (${latest.callsign})` : 'Listening on 0xFD...'}
-          </span>
-          {expanded ? (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          {latest ? (
+            <span className="hidden md:inline-flex items-center gap-2 truncate max-w-[520px] xl:max-w-[660px]">
+              <span className="text-[#F59E0B] shrink-0">
+                {latest.hexFrame.slice(0, 26)}…
+              </span>
+              <span className="text-[#38BDF8] font-semibold shrink-0">{latest.msgName}</span>
+              <span className="text-slate-500 dark:text-slate-400 truncate">
+                {latest.decodedSummary}
+              </span>
+            </span>
           ) : (
-            <ChevronUp className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span className="hidden md:inline text-slate-500 dark:text-slate-400">
+              Listening on 0xFD...
+            </span>
+          )}
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
           )}
         </button>
 
@@ -300,7 +312,7 @@ export const MavlinkBusStrip: React.FC = () => {
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
                 <Users className="w-3.5 h-3.5 text-[#38BDF8]" />
-                Swarm Consensus Sync (ISL 3a)
+                MUM-T Swarm Sync (STANAG 4586)
               </span>
               <span className="text-slate-400">{swarmEnabled ? '3 Nodes' : '1 Node'}</span>
             </div>

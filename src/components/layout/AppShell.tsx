@@ -6,13 +6,16 @@ import {
   Box,
   BrainCircuit,
   CloudSun,
+  Command,
   Fan,
   FlaskConical,
+  Globe2,
   History,
   LayoutDashboard,
   Menu,
   Pause,
   Play,
+  RotateCcw,
   Route,
   Settings,
   X,
@@ -33,6 +36,8 @@ import { SettingsModule } from '../modules/SettingsModule';
 import { VVDiagnosticsModule } from '../modules/VVDiagnosticsModule';
 import { AIMissionAnalystPanel } from '../analyst/AIMissionAnalystPanel';
 import { PropellerAeroDrawer } from '../aero/PropellerAeroDrawer';
+import { IndianSpaceResourcesDrawer } from '../indian/IndianSpaceResourcesDrawer';
+import { CommandPalette } from '../hud/CommandPalette';
 import { MavlinkBusStrip } from '../telemetry/MavlinkBusStrip';
 import { AerospaceSplashScreen } from '../splash/AerospaceSplashScreen';
 
@@ -81,6 +86,9 @@ export const AppShell: React.FC = () => {
     setAnalystOpen,
     aeroDrawerOpen,
     setAeroDrawerOpen,
+    spaceResourcesOpen,
+    setSpaceResourcesOpen,
+    setCommandPaletteOpen,
     drone,
     environment,
     alerts,
@@ -131,7 +139,7 @@ export const AppShell: React.FC = () => {
   };
 
   const SidebarContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-[#070B14] border-r border-slate-200 dark:border-slate-800/90">
+    <div className="flex flex-col h-full bg-white dark:bg-[#060A13] border-r border-slate-200 dark:border-slate-800/90">
       <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <button
           type="button"
@@ -204,7 +212,7 @@ export const AppShell: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#070B14] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-[#060A13] text-slate-900 dark:text-slate-100">
       {/* Cinematic Aerospace Splash Screen (Auto-boot & Replayable via Top Logo) */}
       <AerospaceSplashScreen visible={splashVisible} onLaunch={() => setSplashVisible(false)} />
 
@@ -253,8 +261,8 @@ export const AppShell: React.FC = () => {
                   onChange={(e) => selectTestRange(e.target.value as TestRangeId)}
                   className="bg-slate-100 dark:bg-[#0E1729] border border-slate-300 dark:border-slate-700 rounded-md px-2.5 py-1 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#38BDF8] cursor-pointer max-w-[240px]"
                 >
-                  <option value="CHALLAKERE_ATR">Challakere ATR / Chitradurga Test Range</option>
-                  <option value="BENGALURU_URBAN">Bengaluru Urban Airspace</option>
+                  <option value="CHALLAKERE_ATR">DRDO Challakere ATR (14.31°N, 76.65°E)</option>
+                  <option value="BENGALURU_URBAN">HAL Bengaluru Airspace (12.95°N, 77.66°E)</option>
                 </select>
               </div>
             </div>
@@ -267,8 +275,8 @@ export const AppShell: React.FC = () => {
                   aria-hidden="true"
                 />
                 <span className="text-slate-400">NAV</span>
-                <span className={navHealthy ? 'text-slate-900 dark:text-slate-100' : 'text-rose-400 font-semibold'}>
-                  {navHealthy ? 'NavIC / IRNSS + INS Tightly-Coupled' : 'INS Dead-Reckoning (NavIC Denied)'}
+                <span className={navHealthy ? 'text-slate-900 dark:text-slate-100' : 'text-[#F59E0B] font-semibold'}>
+                  {navHealthy ? 'NavIC NVS-03 (L1+L5+S) + INS' : 'CAIR VIO SLAM + INS (GPS-Denied)'}
                 </span>
               </div>
 
@@ -288,12 +296,45 @@ export const AppShell: React.FC = () => {
               </div>
             </div>
 
-            {/* Zone 3: Quick V&V Tab + AI Analyst Drawer + Sim Pause */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Zone 3: Ctrl+K Command Palette + Quick Labs + AI Analyst + Sim Pause */}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSplashVisible(true)}
+                title="Replay Cinematic Boot Splash Screen"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0E1729] text-xs font-mono text-slate-700 dark:text-slate-300 hover:border-[#38BDF8] hover:text-[#38BDF8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>Replay Boot</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="Open Command Palette (Ctrl+K)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-[#0E1729] text-xs font-mono text-slate-700 dark:text-slate-300 hover:border-[#38BDF8] hover:text-[#38BDF8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Command className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>Ctrl+K</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSpaceResourcesOpen(!spaceResourcesOpen)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  spaceResourcesOpen
+                    ? 'bg-[#38BDF8] text-[#060A13] font-semibold'
+                    : 'border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-[#38BDF8] hover:bg-sky-500/20'
+                }`}
+              >
+                <Globe2 className="w-3.5 h-3.5" />
+                ISRO / DRDO Resources
+              </button>
+
               <button
                 type="button"
                 onClick={() => selectModule(activeModule === 'vv-diagnostics' ? 'command-center' : 'vv-diagnostics')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeModule === 'vv-diagnostics'
                     ? 'bg-[#10B981] text-[#070B14] font-semibold'
                     : 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-[#10B981] hover:bg-emerald-500/20'
@@ -306,7 +347,7 @@ export const AppShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAeroDrawerOpen(!aeroDrawerOpen)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   aeroDrawerOpen
                     ? 'bg-[#F59E0B] text-[#070B14] font-semibold'
                     : 'border border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-[#F59E0B] hover:bg-amber-500/20'
@@ -346,8 +387,8 @@ export const AppShell: React.FC = () => {
 
           {/* Compact Secondary Nav/Link Readout on Smaller Viewports */}
           <div className="xl:hidden mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span className={navHealthy ? 'text-[#10B981]' : 'text-rose-400'}>
-              ● {navHealthy ? 'NavIC / IRNSS + INS Tightly-Coupled' : 'INS Dead-Reckoning'}
+            <span className={navHealthy ? 'text-[#10B981]' : 'text-[#F59E0B]'}>
+              ● {navHealthy ? 'NavIC NVS-03 (L1+L5+S) + INS' : 'CAIR VIO SLAM (GPS-Denied)'}
             </span>
             <span>● STANAG 4586 / MAVLink 2.0 ({drone.signalStrengthPct}%)</span>
             <span>MET {formatDuration(drone.flightDurationSec)}</span>
@@ -377,9 +418,11 @@ export const AppShell: React.FC = () => {
         <MavlinkBusStrip />
       </div>
 
-      {/* Collapsible DRDO CAIR AI Flight Analyst & IIT Ropar / MUSE Lab BEMT Drawers */}
+      {/* Collapsible Drawers & Ctrl+K Command Palette */}
       <AIMissionAnalystPanel />
       <PropellerAeroDrawer />
+      <IndianSpaceResourcesDrawer />
+      <CommandPalette />
     </div>
   );
 };

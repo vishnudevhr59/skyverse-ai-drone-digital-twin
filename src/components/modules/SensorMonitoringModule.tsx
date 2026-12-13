@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { useSimulation } from '../../context/SimulationContext';
 import { formatCoord, formatTemp } from '../../utils/units';
+import { NavicSkyplotAndDgcaPanel } from '../indian/NavicSkyplotAndDgcaPanel';
 
 export const SensorMonitoringModule: React.FC = () => {
   const { drone, telemetryHistory, settings } = useSimulation();
@@ -138,6 +139,9 @@ export const SensorMonitoringModule: React.FC = () => {
           Simulated Sensor Fusion Feed · {telemetryHistory.length} buffered frames
         </div>
       </div>
+
+      {/* ISRO NavIC / IRNSS Polar Skyplot & DGCA Digital Sky UTM */}
+      <NavicSkyplotAndDgcaPanel />
 
       {/* 8-Channel Sensor Status Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

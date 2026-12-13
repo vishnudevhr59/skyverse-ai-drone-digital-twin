@@ -7,6 +7,8 @@ export interface DroneRigHandles {
   gimbal: THREE.Group;
   lidarCone: THREE.Mesh;
   statusLightMat: THREE.MeshStandardMaterial;
+  vtolWingGroup: THREE.Group;
+  pusherProp: THREE.Group;
 }
 
 export function buildProceduralDroneModel(isSoftwareGl: boolean): DroneRigHandles {
@@ -304,5 +306,84 @@ export function buildProceduralDroneModel(isSoftwareGl: boolean): DroneRigHandle
     blurDiscs.push(blurDisc);
   });
 
-  return { root, rotors, blurDiscs, gimbal, lidarCone, statusLightMat };
+  // 8. Toggleable Fixed-Wing VTOL Hybrid Conversion Kit (Swept Wings + Twin Booms + V-Tail + Pusher Prop)
+  const vtolWingGroup = new THREE.Group();
+  vtolWingGroup.name = 'FixedWingVTOLKit';
+  vtolWingGroup.visible = false;
+
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: 0x1b263b,
+    roughness: 0.34,
+    metalness: 0.42,
+  });
+
+  // Left & Right Swept Composite Airfoil Wings
+  [-1, 1].forEach((side) => {
+    const wingMesh = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.065, 0.68), wingMat);
+    wingMesh.position.set(side * 1.48, hubY + 0.12, 0.08);
+    wingMesh.rotation.y = side * -0.18;
+    wingMesh.rotation.z = side * 0.04;
+    wingMesh.castShadow = true;
+    vtolWingGroup.add(wingMesh);
+
+    // Leading-edge cyan aerodynamic stripe
+    const leadingEdge = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.025, 0.06), cyanAccentMat);
+    leadingEdge.position.set(side * 1.46, hubY + 0.145, -0.24);
+    leadingEdge.rotation.y = side * -0.18;
+    vtolWingGroup.add(leadingEdge);
+
+    // Upturned composite winglet with aviation strobe
+    const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.46), canopyMat);
+    winglet.position.set(side * 2.66, hubY + 0.32, 0.28);
+    winglet.rotation.z = side * -0.18;
+    vtolWingGroup.add(winglet);
+
+    const tipLight = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 8, 8),
+      side < 0 ? redLedMat : greenLedMat
+    );
+    tipLight.position.set(side * 2.71, hubY + 0.5, 0.24);
+    vtolWingGroup.add(tipLight);
+
+    // Twin carbon tail-booms extending aft
+    const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 2.35, 10), carbonMat);
+    tailBoom.rotation.x = Math.PI / 2;
+    tailBoom.position.set(side * 0.72, hubY + 0.12, 1.38);
+    vtolWingGroup.add(tailBoom);
+
+    // Inverted V-tail stabilizer fins
+    const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 0.42), wingMat);
+    vFin.position.set(side * 0.42, hubY + 0.38, 2.48);
+    vFin.rotation.z = side * -0.58;
+    vtolWingGroup.add(vFin);
+  });
+
+  // Streamlined Forward Nose Radome & Rear Pusher Motor Nacelle
+  const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.72, 16), canopyMat);
+  noseCone.rotation.x = -Math.PI / 2;
+  noseCone.position.set(0, hubY + 0.08, -1.12);
+  vtolWingGroup.add(noseCone);
+
+  const pusherNacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.42, 14), titaniumMat);
+  pusherNacelle.rotation.x = Math.PI / 2;
+  pusherNacelle.position.set(0, hubY + 0.08, 0.98);
+  vtolWingGroup.add(pusherNacelle);
+
+  // Spinning Rear Pusher Propeller
+  const pusherProp = new THREE.Group();
+  pusherProp.position.set(0, hubY + 0.08, 1.24);
+  const pBlade = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.095, 0.022), bladeMat);
+  const pHub = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 12), titaniumMat);
+  pHub.rotation.x = Math.PI / 2;
+  pHub.position.z = 0.06;
+  const pTip1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.096, 0.024), bladeTipMat);
+  pTip1.position.x = -0.52;
+  const pTip2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.096, 0.024), bladeTipMat);
+  pTip2.position.x = 0.52;
+  pusherProp.add(pBlade, pHub, pTip1, pTip2);
+  vtolWingGroup.add(pusherProp);
+
+  root.add(vtolWingGroup);
+
+  return { root, rotors, blurDiscs, gimbal, lidarCone, statusLightMat, vtolWingGroup, pusherProp };
 }

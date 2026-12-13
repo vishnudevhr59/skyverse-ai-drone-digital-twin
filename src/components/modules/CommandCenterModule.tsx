@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   BrainCircuit,
   Compass,
+  Crosshair,
+  FlaskConical,
+  Grid3x3,
+  Layers,
   Navigation,
   OctagonAlert,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plane,
   Radio,
   RefreshCw,
   RotateCcw,
+  Scale,
   ShieldAlert,
   Sliders,
   Users,
@@ -35,8 +44,41 @@ import {
 } from '../../utils/units';
 import { DroneDigitalTwinCanvas } from '../three/DroneDigitalTwinCanvas';
 import { FlightInstrumentsHUD } from '../hud/FlightInstrumentsHUD';
+import { GimbalPipOverlay } from '../hud/GimbalPipOverlay';
 import { Px4CbfStateMachinePanel } from '../avionics/Px4CbfStateMachinePanel';
-import { CameraPreset, NavicFaultMode, TacticalFlightPreset } from '../../types/drone';
+import { NavicSkyplotAndDgcaPanel } from '../indian/NavicSkyplotAndDgcaPanel';
+import {
+  CameraPreset,
+  IndianMissionPreset,
+  NavicFaultMode,
+  TacticalFlightPreset,
+} from '../../types/drone';
+
+const INDIAN_MISSION_PRESETS: {
+  id: IndianMissionPreset;
+  title: string;
+  tag: string;
+  desc: string;
+}[] = [
+  {
+    id: 'QUAD_X_ISR',
+    title: 'Quad-X Tactical ISR',
+    tag: 'CAIR VIO SLAM',
+    desc: 'GPS-denied urban canyon SLAM',
+  },
+  {
+    id: 'MALE_HALE_RPAS',
+    title: 'MALE / HALE-RPAS',
+    tag: 'ADE 6-Ton',
+    desc: 'Strategic endurance VTOL profile',
+  },
+  {
+    id: 'MUM_T_SWARM',
+    title: 'MUM-T Wingman Swarm',
+    tag: '3-UAV Teaming',
+    desc: 'Manned-Unmanned collaborative mesh',
+  },
+];
 
 const FLIGHT_MODES: { id: TacticalFlightPreset; label: string; desc: string; tone: string }[] = [
   { id: 'HOVER', label: 'HOVER', desc: 'Stabilized 6-DOF hold', tone: 'emerald' },
@@ -63,6 +105,7 @@ const ONE_CLICK_PROMPTS = [
 export const CommandCenterModule: React.FC = () => {
   const {
     missionId,
+    setActiveModule,
     drone,
     environment,
     faults,
@@ -72,14 +115,29 @@ export const CommandCenterModule: React.FC = () => {
     setSwarmEnabled,
     showCorridors,
     setShowCorridors,
+    pipGimbalVisible,
+    setPipGimbalVisible,
+    windStreamlinesEnabled,
+    setWindStreamlinesEnabled,
+    dgcaAirspaceEnabled,
+    setDgcaAirspaceEnabled,
+    airframeMode,
+    setAirframeMode,
+    indianMissionPreset,
+    selectIndianMissionPreset,
+    wireframeTerrain,
+    setWireframeTerrain,
+    targetAltitudeM,
+    setTargetAltitudeM,
     plannerAlgorithm,
     cameraPreset,
     setCameraPreset,
     activeTacticalPreset,
     engageTacticalMode,
-    setRotorEfficiencyLoss,
+    setIndividualRotorHealth,
     setNavicFaultMode,
     setCrosswindShear,
+    setPayloadMassShift,
     triggerFdirAutonomousReplan,
     clearAllFaults,
     openAnalystWithPrompt,
@@ -92,6 +150,7 @@ export const CommandCenterModule: React.FC = () => {
   } = useSimulation();
 
   const [plotMode, setPlotMode] = useState<'state' | 'ekf'>('state');
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState<boolean>(true);
 
   const u = settings.units;
   const rangeCfg = getRangeConfig(environment.testRange);
@@ -99,8 +158,6 @@ export const CommandCenterModule: React.FC = () => {
   const vaDisp = formatSpeed(drone.sixDof.airspeedMs, u);
   const vgDisp = formatSpeed(drone.sixDof.groundspeedMs, u);
   const nominalMotors = drone.motors.filter((m) => m.status === 'Nominal').length;
-
-  const rotorHealthPct = 100 - faults.rotorEfficiencyLossPct;
   const isDark = settings.theme === 'dark';
   const gridStroke = isDark ? '#1e293b' : '#e2e8f0';
   const axisTick = isDark ? '#94a3b8' : '#64748b';
@@ -117,9 +174,9 @@ export const CommandCenterModule: React.FC = () => {
       : 'text-[#F59E0B]';
 
   const cameraButtons: { id: CameraPreset; label: string }[] = [
-    { id: 'chase', label: 'Chase Cam' },
-    { id: 'top', label: 'Top Tactical Map' },
-    { id: 'fpv', label: 'FPV Sensor Pod' },
+    { id: 'chase', label: 'Chase' },
+    { id: 'top', label: 'Tactical Top-Down' },
+    { id: 'fpv', label: 'EO/IR Gimbal Pod' },
     { id: 'orbit', label: 'Orbit 360' },
   ];
 
@@ -137,6 +194,19 @@ export const CommandCenterModule: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLeftDrawerOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              leftDrawerOpen
+                ? 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1526] text-slate-700 dark:text-slate-200 hover:border-[#38BDF8]'
+                : 'border-[#38BDF8] bg-[#38BDF8]/15 text-sky-700 dark:text-[#38BDF8] font-semibold'
+            }`}
+            title="Toggle Collapsible Left Flight-Control & Fault Drawer"
+          >
+            {leftDrawerOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-3.5 h-3.5" />}
+            {leftDrawerOpen ? 'Hide Controls' : 'Show Controls'}
+          </button>
           <button
             type="button"
             onClick={takeoff}
@@ -163,6 +233,14 @@ export const CommandCenterModule: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setActiveModule('vv-diagnostics')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#10B981]/55 bg-[#10B981]/15 hover:bg-[#10B981] text-emerald-700 dark:text-[#10B981] hover:text-[#060A13] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            Run V&amp;V Suite
+          </button>
+          <button
+            type="button"
             onClick={emergencyStop}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-rose-600 hover:bg-rose-500 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -180,12 +258,58 @@ export const CommandCenterModule: React.FC = () => {
         </div>
       </div>
 
-      {/* High-Visibility 3-Pane Mission Control Grid */}
+      {/* High-Visibility Dockable 3-Pane Mission Control Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        {/* PANE 1 (Left · 3 cols): Flight Modes + Tactile Environment/FDIR Sliders */}
+        {/* PANE 1 (Collapsible Left Drawer · 3 cols): Indian UAV Presets + Flight Modes + FDIR Sliders */}
+        {leftDrawerOpen && (
         <div className="xl:col-span-3 flex flex-col gap-4">
+          {/* DRDO ADE / CAIR Airframe & Mission Presets */}
+          <div className="p-4 rounded-xl border border-[#38BDF8]/35 bg-white dark:bg-[#0D1526]/90 backdrop-blur-md space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Plane className="w-4 h-4 text-[#38BDF8]" />
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                  DRDO Airframe Presets
+                </h2>
+              </div>
+              <span className="text-[10px] font-mono text-[#10B981] font-semibold">ADE / CAIR</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5">
+              {INDIAN_MISSION_PRESETS.map((preset) => {
+                const selected = indianMissionPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => selectIndianMissionPreset(preset.id)}
+                    className={`w-full px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#38BDF8] bg-[#38BDF8]/15 text-sky-800 dark:text-[#38BDF8]'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080E1B] text-slate-700 dark:text-slate-200 hover:border-[#38BDF8]/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold truncate">{preset.title}</span>
+                      <span
+                        className={`text-[10px] font-mono shrink-0 ${
+                          selected ? 'text-[#10B981] font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {preset.tag}
+                      </span>
+                    </div>
+                    <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                      {preset.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Interactive Flight-Mode Selector */}
-          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0D1526]/90 backdrop-blur-md space-y-3">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0D1526]/90 backdrop-blur-md space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-[#38BDF8]" />
@@ -198,7 +322,7 @@ export const CommandCenterModule: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 gap-1.5">
               {FLIGHT_MODES.map((fm) => {
                 const isSelected = activeTacticalPreset === fm.id && drone.armed;
                 const activeClasses =
@@ -212,17 +336,17 @@ export const CommandCenterModule: React.FC = () => {
                     key={fm.id}
                     type="button"
                     onClick={() => engageTacticalMode(fm.id)}
-                    className={`w-full px-3 py-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    className={`w-full px-3 py-2 rounded-lg border text-left transition-all cursor-pointer ${
                       isSelected
                         ? activeClasses
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080E1B] text-slate-700 dark:text-slate-200 hover:border-[#38BDF8]/60'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold">{fm.label}</span>
+                      <span className="font-mono text-[11px] font-semibold">{fm.label}</span>
                       {isSelected && <span className="text-[10px] font-mono">ACTIVE</span>}
                     </div>
-                    <span className="block mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{fm.desc}</span>
+                    <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">{fm.desc}</span>
                   </button>
                 );
               })}
@@ -248,8 +372,36 @@ export const CommandCenterModule: React.FC = () => {
                 </button>
               </div>
 
-              {/* 1. Crosswind Shear Slider */}
+              {/* 0. Throttle / Altitude Target Slider (0 - 100 m AGL) */}
               <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between font-mono">
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <ArrowUp className="w-3.5 h-3.5 text-[#10B981]" />
+                    Altitude Target
+                  </span>
+                  <span className="text-[#10B981] font-semibold tabular-nums">
+                    {targetAltitudeM} m <span className="text-slate-500 font-normal">(AGL {drone.position.y.toFixed(1)}m)</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={targetAltitudeM}
+                  onChange={(e) => setTargetAltitudeM(Number(e.target.value))}
+                  className="w-full accent-[#10B981] cursor-pointer"
+                  aria-label="Throttle and Target Altitude"
+                />
+                <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                  <span>0 m Land</span>
+                  <span>50 m</span>
+                  <span>100 m Ceiling</span>
+                </div>
+              </div>
+
+              {/* 1. Crosswind Shear Slider (0 - 25 m/s) */}
+              <div className="space-y-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
                 <div className="flex items-center justify-between font-mono">
                   <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
                     <Wind className="w-3.5 h-3.5 text-[#F59E0B]" />
@@ -262,7 +414,7 @@ export const CommandCenterModule: React.FC = () => {
                 <input
                   type="range"
                   min={0}
-                  max={22}
+                  max={25}
                   step={0.5}
                   value={faults.crosswindShearMs}
                   onChange={(e) => setCrosswindShear(Number(e.target.value))}
@@ -271,57 +423,99 @@ export const CommandCenterModule: React.FC = () => {
                 />
                 <div className="flex justify-between text-[10px] font-mono text-slate-500">
                   <span>0 m/s Calm</span>
-                  <span>22 m/s Severe</span>
+                  <span>25 m/s Gale</span>
                 </div>
               </div>
 
-              {/* 2. Rotor Health Slider (100% -> 40%) */}
-              <div className="space-y-2 text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              {/* 1b. Payload Mass Shift / CG Offset Slider (-2.0 to +2.0 kg) */}
+              <div className="space-y-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
                 <div className="flex items-center justify-between font-mono">
-                  <span className="text-slate-600 dark:text-slate-300">
-                    Rotor M{faults.rotorLossMotorIndex + 1} Health
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                    <Scale className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    Payload Mass Shift
                   </span>
                   <span
                     className={
-                      rotorHealthPct <= 70
-                        ? 'text-rose-400 font-semibold'
-                        : rotorHealthPct < 95
+                      Math.abs(faults.payloadMassShiftKg) >= 0.8
                         ? 'text-[#F59E0B] font-semibold'
-                        : 'text-[#10B981] font-semibold'
+                        : Math.abs(faults.payloadMassShiftKg) > 0.05
+                        ? 'text-[#38BDF8] font-semibold'
+                        : 'text-slate-400'
                     }
                   >
-                    {rotorHealthPct}%
+                    {faults.payloadMassShiftKg >= 0 ? '+' : ''}
+                    {faults.payloadMassShiftKg.toFixed(1)} kg
                   </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {[0, 1, 2, 3].map((idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setRotorEfficiencyLoss(idx, faults.rotorEfficiencyLossPct)}
-                      className={`py-1 rounded text-[11px] font-mono cursor-pointer transition-colors ${
-                        faults.rotorLossMotorIndex === idx
-                          ? 'bg-[#38BDF8] text-[#070B14] font-semibold'
-                          : 'bg-slate-100 dark:bg-[#080E1B] text-slate-500 hover:text-slate-200'
-                      }`}
-                    >
-                      M{idx + 1}
-                    </button>
-                  ))}
                 </div>
                 <input
                   type="range"
-                  min={40}
-                  max={100}
-                  step={5}
-                  value={rotorHealthPct}
-                  onChange={(e) => setRotorEfficiencyLoss(faults.rotorLossMotorIndex, 100 - Number(e.target.value))}
-                  className="w-full accent-[#10B981] cursor-pointer"
-                  aria-label="Rotor Health Percentage"
+                  min={-2.0}
+                  max={2.0}
+                  step={0.1}
+                  value={faults.payloadMassShiftKg}
+                  onChange={(e) => setPayloadMassShift(Number(e.target.value))}
+                  className="w-full accent-[#38BDF8] cursor-pointer"
+                  aria-label="Payload Mass Center of Gravity Shift"
                 />
                 <div className="flex justify-between text-[10px] font-mono text-slate-500">
-                  <span>40% Fault</span>
-                  <span>100% Nominal</span>
+                  <span>-2.0 kg Aft</span>
+                  <span>0 kg Trim</span>
+                  <span>+2.0 kg Fwd</span>
+                </div>
+              </div>
+
+              {/* 2. Individual Rotor Health Sliders (M1–M4: 100% -> 20%) + Moore-Penrose B+ Allocator */}
+              <div className="space-y-2 text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center justify-between font-mono">
+                  <span className="text-slate-600 dark:text-slate-300">Rotor Health M1–M4</span>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      drone.allocatorConditionNumber > 1.25 ? 'text-[#F59E0B]' : 'text-[#10B981]'
+                    }`}
+                  >
+                    B⁺ κ={drone.allocatorConditionNumber.toFixed(2)}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {[0, 1, 2, 3].map((idx) => {
+                    const health = faults.rotorHealthPct[idx] ?? 100;
+                    const motor = drone.motors[idx];
+                    const boost = motor?.allocatorBoostPct ?? 0;
+                    return (
+                      <div key={idx} className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                          <span className="text-slate-600 dark:text-slate-300">
+                            M{idx + 1}{' '}
+                            <span
+                              className={
+                                health <= 60
+                                  ? 'text-rose-400 font-semibold'
+                                  : health < 95
+                                  ? 'text-[#F59E0B] font-semibold'
+                                  : 'text-[#10B981]'
+                              }
+                            >
+                              {health}%
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {motor?.pwmUs ?? 1000}µs
+                            {boost > 1 && <span className="ml-1 text-[#F59E0B] font-semibold">+{boost}%B⁺</span>}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={20}
+                          max={100}
+                          step={5}
+                          value={health}
+                          onChange={(e) => setIndividualRotorHealth(idx, Number(e.target.value))}
+                          className="w-full h-1.5 accent-[#38BDF8] cursor-pointer"
+                          aria-label={`Rotor M${idx + 1} Health`}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -375,9 +569,10 @@ export const CommandCenterModule: React.FC = () => {
             </button>
           </div>
         </div>
+        )}
 
-        {/* PANE 2 (Center · 6 cols): Interactive 3D Digital Twin + Live State-Space / EKF Chart */}
-        <div className="xl:col-span-6 flex flex-col gap-4">
+        {/* PANE 2 (Center · 6 or 9 cols when drawer collapsed): Interactive 3D Digital Twin + Live State-Space / EKF Chart */}
+        <div className={`${leftDrawerOpen ? 'xl:col-span-6' : 'xl:col-span-9'} flex flex-col gap-4`}>
           {/* Primary 3D Digital Twin Viewport */}
           <div className="flex flex-col rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0A1120] overflow-hidden flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800">
@@ -406,9 +601,74 @@ export const CommandCenterModule: React.FC = () => {
                 >
                   Corridors
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setWindStreamlinesEnabled(!windStreamlinesEnabled)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                    windStreamlinesEnabled
+                      ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-sky-700 dark:text-[#38BDF8]'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                  }`}
+                  title="Toggle 3D Wind-Field & Rotor Wake Particle Streamlines"
+                >
+                  <Wind className="w-3 h-3" />
+                  Streamlines
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDgcaAirspaceEnabled(!dgcaAirspaceEnabled)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                    dgcaAirspaceEnabled
+                      ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-amber-700 dark:text-[#F59E0B]'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                  }`}
+                  title="Toggle DGCA Digital Sky Red/Yellow/Green Airspace Layer"
+                >
+                  <Layers className="w-3 h-3" />
+                  DGCA Zones
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAirframeMode(airframeMode === 'QUAD_X' ? 'FIXED_WING_VTOL' : 'QUAD_X')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                    airframeMode === 'FIXED_WING_VTOL'
+                      ? 'border-[#38BDF8] bg-[#38BDF8]/20 text-sky-700 dark:text-[#38BDF8] font-semibold'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#38BDF8]'
+                  }`}
+                  title="Switch 3D Airframe between Quad-X Rotorcraft and Fixed-Wing VTOL"
+                >
+                  <Plane className="w-3 h-3" />
+                  {airframeMode === 'FIXED_WING_VTOL' ? 'Fixed-Wing VTOL' : 'Quad-X'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWireframeTerrain(!wireframeTerrain)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                    wireframeTerrain
+                      ? 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-sky-700 dark:text-[#38BDF8]'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                  }`}
+                  title="Toggle Shaded vs. LIDAR Wireframe 3D Mesh"
+                >
+                  <Grid3x3 className="w-3 h-3" />
+                  {wireframeTerrain ? 'Wireframe' : 'Shaded'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPipGimbalVisible(!pipGimbalVisible)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                    pipGimbalVisible
+                      ? 'border-[#10B981]/60 bg-[#10B981]/15 text-emerald-700 dark:text-[#10B981]'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                  }`}
+                  title="Toggle Picture-in-Picture EO/IR Gimbal Feed"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  EO/IR PiP
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#060A14]">
+              <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#060A13]">
                 {cameraButtons.map((btn) => (
                   <button
                     key={btn.id}
@@ -416,7 +676,7 @@ export const CommandCenterModule: React.FC = () => {
                     onClick={() => setCameraPreset(btn.id)}
                     className={`px-2.5 py-1 text-[11px] font-mono rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       cameraPreset === btn.id
-                        ? 'bg-[#38BDF8] text-[#070B14] font-semibold'
+                        ? 'bg-[#38BDF8] text-[#060A13] font-semibold'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
@@ -428,13 +688,15 @@ export const CommandCenterModule: React.FC = () => {
 
             <div className="relative flex-1 min-h-[380px] lg:min-h-[430px]">
               <DroneDigitalTwinCanvas cameraPreset={cameraPreset} compact />
+              {/* Picture-in-Picture EO / Thermal IR Gimbal Feed */}
+              <GimbalPipOverlay />
               {/* Clean Solid Telemetry Strip (zero backdrop-blur over WebGL) */}
-              <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#070B14]/95 border border-slate-800 text-[11px] font-mono text-slate-300 pointer-events-none">
+              <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#060A13]/95 border border-slate-800 text-[11px] font-mono text-slate-300 pointer-events-none">
                 <span>
                   ENU X:{drone.position.x.toFixed(1)}m · AGL:{drone.position.y.toFixed(1)}m · Z:{drone.position.z.toFixed(1)}m
                 </span>
                 <span className="text-[#38BDF8]">
-                  Drag to Orbit · Scroll to Zoom · EKF χ²:{drone.ekf.nisChiSquare.toFixed(1)}
+                  {airframeMode === 'FIXED_WING_VTOL' ? 'Fixed-Wing VTOL' : 'Quad-X'} · B⁺ κ:{drone.allocatorConditionNumber.toFixed(2)} · EKF χ²:{drone.ekf.nisChiSquare.toFixed(1)}
                 </span>
               </div>
             </div>
@@ -575,16 +837,37 @@ export const CommandCenterModule: React.FC = () => {
                   {formatCoord(drone.sensors.gps.lat, 'N', 'S')}, {formatCoord(drone.sensors.gps.lon, 'E', 'W')}
                 </span>
               </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">BEMT ηₚ = J·Cₜ/Cₚ</span>
+                <span className="text-[#10B981] font-semibold tabular-nums">
+                  {drone.bemt.propellerEfficiencyPct.toFixed(1)}% · J={drone.bemt.advanceRatioJ.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 inline-flex items-center gap-1">
+                  <Activity className="w-3 h-3 text-[#38BDF8]" />
+                  Nav Solution
+                </span>
+                <span
+                  className={`font-semibold tabular-nums ${
+                    drone.vioSlam.active ? 'text-[#F59E0B]' : 'text-[#10B981]'
+                  }`}
+                >
+                  {drone.vioSlam.active
+                    ? `CAIR VIO (${drone.vioSlam.trackedFeatures}pts)`
+                    : 'NVS-03 L1+L5+S'}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* DRDO CAIR AI Flight Analyst One-Click Prompt Launcher */}
+          {/* DRDO CAIR AI Flight Director One-Click Prompt Launcher */}
           <div className="p-4 rounded-xl border border-[#38BDF8]/40 bg-white dark:bg-[#0D1526]/90 backdrop-blur-md space-y-2.5 flex-1 flex flex-col justify-between">
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
                   <BrainCircuit className="w-4 h-4 text-[#38BDF8]" />
-                  DRDO CAIR AI Analyst
+                  AI Flight Director (CAIR)
                 </span>
                 <button
                   type="button"
@@ -614,6 +897,9 @@ export const CommandCenterModule: React.FC = () => {
 
       {/* PX4 Autonomous Flight-Mode State Machine & Control Barrier Function (CBF) Safety Shield */}
       <Px4CbfStateMachinePanel />
+
+      {/* NavIC / IRNSS Constellation Skyplot & DGCA Digital Sky Airspace UTM */}
+      <NavicSkyplotAndDgcaPanel />
 
       {/* Propulsion Bus & Quad-Rotor Health Matrix */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0D1526]/90 backdrop-blur-md p-4 sm:p-5">
@@ -668,7 +954,12 @@ export const CommandCenterModule: React.FC = () => {
                 />
               </div>
               <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-500">
-                <span>Cmd {m.throttlePct}%</span>
+                <span className="text-[#38BDF8] font-medium">
+                  PWM {m.pwmUs} µs
+                  {m.allocatorBoostPct > 1 && (
+                    <span className="ml-1.5 text-[#F59E0B] font-semibold">+{m.allocatorBoostPct}% B⁺</span>
+                  )}
+                </span>
                 <span>
                   {formatTemp(m.tempC, u).value}
                   {formatTemp(m.tempC, u).unit}
